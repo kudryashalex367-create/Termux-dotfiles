@@ -65,16 +65,33 @@ fi
 
 choose_packages() {
     local -a all=("$@") on=() selected=()
-    local i tok answer mark
-    for i in "${!all[@]}"; do on[i]=1; done
+    local i tok answer mark mark_color width=0
+    local c_reset='' c_bold='' c_dim='' c_green='' c_cyan=''
+    local arrow='>' ok='x' off='.'
+    if [[ -t 2 && -z "${NO_COLOR:-}" ]]; then
+        c_reset=$'\033[0m'; c_bold=$'\033[1m'; c_dim=$'\033[2m'
+        c_green=$'\033[32m'; c_cyan=$'\033[36m'
+        if [[ "${TERM:-}" == *256color* || "${COLORTERM:-}" == truecolor ]]; then
+            c_green=$'\033[38;5;84m'; c_cyan=$'\033[38;5;45m'
+        fi
+    fi
+    case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
+        *UTF-8*|*utf8*|*UTF8*) arrow='›'; ok='✓'; off='·' ;;
+    esac
+    for i in "${!all[@]}"; do
+        on[i]=1
+        (( ${#all[i]} > width )) && width=${#all[i]}
+    done
     while true; do
-        printf 'Пакеты:\n' >&2
+        printf '  %s%s%s %sПакеты%s\n' "$c_cyan" "$arrow" "$c_reset" "$c_bold" "$c_reset" >&2
         for i in "${!all[@]}"; do
-            mark=' '
-            [[ ${on[i]} == 1 ]] && mark='x'
-            printf '  %2d) [%s] %s\n' "$((i + 1))" "$mark" "${all[i]}" >&2
+            if [[ ${on[i]} == 1 ]]; then mark=$ok; mark_color=$c_green; else mark=$off; mark_color=$c_dim; fi
+            printf '    %s%2d)%s %-*s  %s%s%s\n' \
+                "$c_cyan" "$((i + 1))" "$c_reset" "$width" "${all[i]}" \
+                "$mark_color" "$mark" "$c_reset" >&2
         done
-        printf 'Номера через пробел переключают пакет; a — все, n — ничего, Enter — применить: ' >&2
+        printf '  %s%s%s %sНомера через пробел переключают; a — все, n — ничего, Enter — применить:%s ' \
+            "$c_cyan" "$arrow" "$c_reset" "$c_dim" "$c_reset" >&2
         IFS= read -r answer || { printf '\n' >&2; exit 1; }
         case "$answer" in
             '') break ;;
@@ -85,14 +102,15 @@ choose_packages() {
                     if [[ "$tok" =~ ^[0-9]+$ ]] && ((tok >= 1 && tok <= ${#all[@]})); then
                         i=$((tok - 1)); on[i]=$((1 - on[i]))
                     else
-                        printf 'Пропускаю: %s\n' "$tok" >&2
+                        printf '    %sПропускаю: %s%s\n' "$c_dim" "$tok" "$c_reset" >&2
                     fi
                 done
                 ;;
         esac
     done
     for i in "${!all[@]}"; do [[ ${on[i]} == 1 ]] && selected+=("${all[i]}"); done
-    ((${#selected[@]})) || { printf 'install.sh: ничего не выбрано\n' >&2; exit 1; }
+    ((${#selected[@]})) || { printf '  install.sh: ничего не выбрано\n' >&2; exit 1; }
+    printf '  %s%s%s %sВыбрано:%s %s\n' "$c_cyan" "$arrow" "$c_reset" "$c_dim" "$c_reset" "${selected[*]}" >&2
     printf '%s\n' "${selected[@]}"
 }
 
@@ -134,7 +152,7 @@ for p in "${PKGS[@]}"; do
 
     if (( UNSTOW )); then
         if (( DRY_RUN )); then
-            stow -n -v "${stow_args[@]}" -D "$p"
+            stow -n -v "${stow_args[@]}" -D "$p" 2>&1 | { grep -v '^WARNING: in simulation mode' || true; }
         else
             stow "${stow_args[@]}" -D "$p" || {
                 echo "install.sh: не удалось удалить ссылки пакета $p" >&2
@@ -159,7 +177,7 @@ for p in "${PKGS[@]}"; do
     done < <(find "$DOTFILES_DIR/$p" -type f -print0)
 
     if (( DRY_RUN )); then
-        stow -n -v "${stow_args[@]}" -R "$p"
+        stow -n -v "${stow_args[@]}" -R "$p" 2>&1 | { grep -v '^WARNING: in simulation mode' || true; }
     else
         stow "${stow_args[@]}" -R "$p" || {
             echo "install.sh: Stow не смог развернуть пакет $p" >&2
