@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# Разворачивание пакетов Termux-дотфайлов через GNU Stow.
+# Разворачивание пакетов dotfiles через GNU Stow.
 #
 #   ./install.sh [--dry-run] [--dir DIR] [--target DIR] [--backup-root DIR] [пакеты...]
 #   ./install.sh --unstow [--dir DIR] [--target DIR] [пакеты...]
 #
 # По умолчанию пакеты берутся из каталогов верхнего уровня этого репозитория.
-# Конфликтующие файлы не удаляются: они переносятся в backup-root
-# (по умолчанию dotfiles-backup внутри репозитория, этот каталог в .gitignore).
+# Конфликтующие файлы не удаляются: они переносятся в backup-root.
 set -euo pipefail
 
 DRY_RUN=0
@@ -14,7 +13,7 @@ DRY_RUN=0
 UNSTOW=0
 DOTFILES_DIR=""
 TARGET="$HOME"
-BACKUP_ROOT=""
+BACKUP_ROOT="${DOTFILES_BACKUP_ROOT:-}"
 PKGS=()
 
 usage() {
@@ -29,7 +28,7 @@ usage() {
   --backup-root DIR      каталог резервных копий (по умолчанию dotfiles-backup в репозитории)
   -h, --help             эта справка
 
-Без списка пакетов разворачиваются все каталоги верхнего уровня.
+Без списка пакетов: в терминале — интерактивный выбор, иначе все каталоги верхнего уровня.
 EOF
 }
 
@@ -50,9 +49,7 @@ done
 if [[ -z "$DOTFILES_DIR" ]]; then
     DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fi
-if [[ -z "$BACKUP_ROOT" ]]; then
-    BACKUP_ROOT="$DOTFILES_DIR/dotfiles-backup"
-fi
+[[ -n "$BACKUP_ROOT" ]] || BACKUP_ROOT="$DOTFILES_DIR/dotfiles-backup"
 if [[ ! -d "$DOTFILES_DIR" ]]; then
     echo "install.sh: каталог не найден: $DOTFILES_DIR" >&2
     exit 1
@@ -62,19 +59,48 @@ if [[ ! -d "$TARGET" ]]; then
     exit 1
 fi
 if ! command -v stow >/dev/null 2>&1; then
-    echo "install.sh: GNU Stow не установлен (в Termux: pkg install stow)" >&2
+    echo "install.sh: GNU Stow не установлен (пакет stow)" >&2
     exit 1
 fi
 
+choose_packages() {
+    local -a all=("$@") on=() selected=()
+    local i tok answer mark
+    for i in "${!all[@]}"; do on[i]=1; done
+    while true; do
+        printf 'Пакеты:\n' >&2
+        for i in "${!all[@]}"; do
+            mark=' '
+            [[ ${on[i]} == 1 ]] && mark='x'
+            printf '  %2d) [%s] %s\n' "$((i + 1))" "$mark" "${all[i]}" >&2
+        done
+        printf 'Номера через пробел переключают пакет; a — все, n — ничего, Enter — применить: ' >&2
+        IFS= read -r answer || { printf '\n' >&2; exit 1; }
+        case "$answer" in
+            '') break ;;
+            a|A|all|все) for i in "${!all[@]}"; do on[i]=1; done ;;
+            n|N|none|ничего) for i in "${!all[@]}"; do on[i]=0; done ;;
+            *)
+                for tok in $answer; do
+                    if [[ "$tok" =~ ^[0-9]+$ ]] && ((tok >= 1 && tok <= ${#all[@]})); then
+                        i=$((tok - 1)); on[i]=$((1 - on[i]))
+                    else
+                        printf 'Пропускаю: %s\n' "$tok" >&2
+                    fi
+                done
+                ;;
+        esac
+    done
+    for i in "${!all[@]}"; do [[ ${on[i]} == 1 ]] && selected+=("${all[i]}"); done
+    ((${#selected[@]})) || { printf 'install.sh: ничего не выбрано\n' >&2; exit 1; }
+    printf '%s\n' "${selected[@]}"
+}
+
 if ((${#PKGS[@]} == 0)); then
-    mapfile -t PKGS < <(
-        for d in "$DOTFILES_DIR"/*/; do
-            [[ -d "$d" ]] || continue
-            b="${d%/}"; b="${b##*/}"
-            [[ "$b" == "installer" || "$b" == "dotfiles-backup" ]] && continue
-            printf '%s\n' "$b"
-        done | sort
-    )
+    mapfile -t PKGS < <(find "$DOTFILES_DIR" -maxdepth 1 -mindepth 1 -type d ! -name '.*' ! -name 'installer' ! -name 'dotfiles-backup' -printf '%f\n' | sort)
+    if [[ -t 0 ]]; then
+        mapfile -t PKGS < <(choose_packages "${PKGS[@]}")
+    fi
 fi
 
 BK="$BACKUP_ROOT/stow-$(date +%F_%H%M%S)"
