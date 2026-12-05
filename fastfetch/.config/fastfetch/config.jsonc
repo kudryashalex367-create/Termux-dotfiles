@@ -47,11 +47,6 @@
             "type": "uptime",
             "key": "Uptime   ",
             "format": "{2}h {3}m"
-        },
-        {
-            "type": "command",
-            "key": "OS Age   ",
-            "text": "b=$(stat -c %W / 2>/dev/null || echo 0); [ $b -gt 0 ] && echo $(( ($(date +%s) - b) / 86400 )) days || echo n/a"
         }
     ]
 }
