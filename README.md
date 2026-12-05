@@ -123,6 +123,8 @@ chmod +x install.sh
 ./install.sh
 ```
 
+Опции как в десктопных дотфайлах: `./install.sh --dry-run` (только показать), `./install.sh --unstow` (снять ссылки), `./install.sh zsh starship` (выбранные пакеты). Конфликтующие файлы не удаляются, а переносятся в `dotfiles-backup/` внутри репозитория (каталог в `.gitignore`).
+
 ### Шаг 4. Папки для медиа и запуск
 
 ```bash
@@ -139,6 +141,11 @@ exec zsh
 Идентично десктопным дотфайлам:
 
 ```bash
+./install.sh            # развернуть все пакеты (stow -R)
+./install.sh --dry-run  # показать действия, ничего не менять
+./install.sh --unstow   # снять ссылки пакетов
+./install.sh zsh        # только один пакет
+
 config status        # git -C ~/Termux-dotfiles status
 config diff          # git -C ~/Termux-dotfiles diff
 config add -- <file> # взять новый файл под контроль
