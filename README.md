@@ -95,41 +95,29 @@ Termux-dotfiles/
 <a id="install"></a>
 ## (ง •̀_•́)ง Быстрая установка
 
-### Шаг 1. Доступ к памяти и базовые пакеты
-
-В чистом Termux выполните:
+### Шаг 1. Доступ к памяти и клон репозитория
 
 ```bash
 termux-setup-storage
-pkg update -y && pkg install -y git zsh stow starship curl ffmpeg python-yt-dlp aria2 termux-api fastfetch bat eza ripgrep openssh tmux jq
-```
-
-*(Или восстановите полный список пакетов: `xargs pkg install -y < ~/.config/pkglist_termux.txt` после клонирования)*.
-
-### Шаг 2. Oh My Zsh и плагины
-
-```bash
-sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended
-git clone https://github.com/zsh-users/zsh-autosuggestions ${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/plugins/zsh-autosuggestions
-git clone https://github.com/zsh-users/zsh-syntax-highlighting.git ${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/plugins/zsh-syntax-highlighting
-```
-
-### Шаг 3. Клонирование репозитория и линковка через Stow
-
-```bash
+pkg update -y && pkg install -y git
 git clone https://github.com/kudryashalex367-create/Termux-dotfiles.git ~/Termux-dotfiles
 cd ~/Termux-dotfiles
+```
+
+### Шаг 2. Полная установка
+
+```bash
 chmod +x install.sh
 ./install.sh
 ```
 
-Опции как в десктопных дотфайлах: `./install.sh --dry-run` (только показать), `./install.sh --unstow` (снять ссылки), `./install.sh zsh starship` (выбранные пакеты), `./install.sh --skip-packages` (только конфиги). Без аргументов в терминале скрипт предложит выбрать пакеты (Enter — все). Кроме симлинков скрипт ставит программы из `pkglists/.config/pkglist_termux.txt` через `pkg install`. Конфликтующие файлы не удаляются, а переносятся в `dotfiles-backup/` внутри репозитория (каталог в `.gitignore`).
+В интерактивном меню скрипт предложит выбрать компоненты: пакеты Termux из `pkglist`, oh-my-zsh с плагинами, конфиги через Stow, медиа-папки в `/sdcard/Download` и смену shell на zsh (Enter — значения по умолчанию). Без терминала (или с `--yes`) ставится всё по умолчанию.
 
-### Шаг 4. Папки для медиа и запуск
+Опции: `./install.sh --dry-run` (только показать), `./install.sh --unstow` (снять ссылки), `./install.sh zsh starship` (выбранные конфиги), `--skip-packages`, `--skip-omz`, `--skip-configs`, `--skip-media`, `--chsh`. Конфликтующие файлы не удаляются, а переносятся в `dotfiles-backup/` внутри репозитория (каталог в `.gitignore`).
+
+### Шаг 3. Запуск
 
 ```bash
-mkdir -p /sdcard/Download/{Anime,Audio,Video}
-chsh -s zsh
 exec zsh
 ```
 
@@ -141,11 +129,11 @@ exec zsh
 Идентично десктопным дотфайлам:
 
 ```bash
-./install.sh            # развернуть все пакеты (stow -R) + pkg install
+./install.sh --yes      # полная установка без вопросов
 ./install.sh --dry-run  # показать действия, ничего не менять
-./install.sh --unstow   # снять ссылки пакетов
-./install.sh --skip-packages # только конфиги, без установки программ
-./install.sh zsh        # только один пакет
+./install.sh --unstow   # снять ссылки конфигов
+./install.sh zsh        # только конфиги одного stow-пакета
+./install.sh --skip-packages --skip-omz --skip-media # только конфиги
 
 config status        # git -C ~/Termux-dotfiles status
 config diff          # git -C ~/Termux-dotfiles diff
