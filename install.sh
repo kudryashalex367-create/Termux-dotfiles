@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Разворачивание пакетов dotfiles через GNU Stow.
+# В Termux дополнительно ставит программы из pkglists/.config/pkglist_termux.txt.
 #
 #   ./install.sh [--dry-run] [--dir DIR] [--target DIR] [--backup-root DIR] [пакеты...]
 #   ./install.sh --unstow [--dir DIR] [--target DIR] [пакеты...]
@@ -11,6 +12,7 @@ set -euo pipefail
 DRY_RUN=0
 [[ "${DOTFILES_DRY_RUN:-0}" == "1" ]] && DRY_RUN=1
 UNSTOW=0
+INSTALL_PKGS=1
 DOTFILES_DIR=""
 TARGET="$HOME"
 BACKUP_ROOT="${DOTFILES_BACKUP_ROOT:-}"
@@ -23,6 +25,7 @@ usage() {
 Опции:
   --dry-run              показать действия, ничего не менять
   --unstow               удалить ссылки выбранных пакетов
+  --skip-packages        не устанавливать пакеты Termux из pkglist
   --dir DIR              каталог с пакетами (по умолчанию — каталог install.sh)
   --target DIR           куда разворачивать (по умолчанию $HOME)
   --backup-root DIR      каталог резервных копий (по умолчанию dotfiles-backup в репозитории)
@@ -36,6 +39,7 @@ while (($#)); do
     case "$1" in
         --dry-run) DRY_RUN=1; shift ;;
         --unstow) UNSTOW=1; shift ;;
+        --skip-packages) INSTALL_PKGS=0; shift ;;
         --dir) DOTFILES_DIR="${2:-}"; [[ -n "$DOTFILES_DIR" ]] || { echo "install.sh: для --dir нужен каталог" >&2; exit 2; }; shift 2 ;;
         --target) TARGET="${2:-}"; [[ -n "$TARGET" ]] || { echo "install.sh: для --target нужен каталог" >&2; exit 2; }; shift 2 ;;
         --backup-root) BACKUP_ROOT="${2:-}"; [[ -n "$BACKUP_ROOT" ]] || { echo "install.sh: для --backup-root нужен каталог" >&2; exit 2; }; shift 2 ;;
@@ -58,6 +62,28 @@ if [[ ! -d "$TARGET" ]]; then
     echo "install.sh: целевой каталог не найден: $TARGET" >&2
     exit 1
 fi
+
+PKGLIST="$DOTFILES_DIR/pkglists/.config/pkglist_termux.txt"
+if (( INSTALL_PKGS && ! UNSTOW )) && [[ -f "$PKGLIST" ]]; then
+    if command -v pkg >/dev/null 2>&1; then
+        TERMUX_PKGS=()
+        while IFS= read -r line; do
+            line="${line%%#*}"
+            for w in $line; do TERMUX_PKGS+=("$w"); done
+        done < "$PKGLIST"
+        if ((${#TERMUX_PKGS[@]})); then
+            if (( DRY_RUN )); then
+                printf 'dry-run: pkg update -y && pkg install -y %s\n' "${TERMUX_PKGS[*]}"
+            else
+                pkg update -y || { echo "install.sh: pkg update не удался" >&2; exit 1; }
+                pkg install -y "${TERMUX_PKGS[@]}" || { echo "install.sh: pkg install не удался" >&2; exit 1; }
+            fi
+        fi
+    else
+        echo "install.sh: pkg не найден, пропускаю установку пакетов Termux" >&2
+    fi
+fi
+
 if ! command -v stow >/dev/null 2>&1; then
     echo "install.sh: GNU Stow не установлен (пакет stow)" >&2
     exit 1

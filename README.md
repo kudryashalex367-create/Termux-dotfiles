@@ -123,7 +123,7 @@ chmod +x install.sh
 ./install.sh
 ```
 
-Опции как в десктопных дотфайлах: `./install.sh --dry-run` (только показать), `./install.sh --unstow` (снять ссылки), `./install.sh zsh starship` (выбранные пакеты). Без аргументов в терминале скрипт предложит выбрать пакеты (Enter — все). Конфликтующие файлы не удаляются, а переносятся в `dotfiles-backup/` внутри репозитория (каталог в `.gitignore`).
+Опции как в десктопных дотфайлах: `./install.sh --dry-run` (только показать), `./install.sh --unstow` (снять ссылки), `./install.sh zsh starship` (выбранные пакеты), `./install.sh --skip-packages` (только конфиги). Без аргументов в терминале скрипт предложит выбрать пакеты (Enter — все). Кроме симлинков скрипт ставит программы из `pkglists/.config/pkglist_termux.txt` через `pkg install`. Конфликтующие файлы не удаляются, а переносятся в `dotfiles-backup/` внутри репозитория (каталог в `.gitignore`).
 
 ### Шаг 4. Папки для медиа и запуск
 
@@ -141,9 +141,10 @@ exec zsh
 Идентично десктопным дотфайлам:
 
 ```bash
-./install.sh            # развернуть все пакеты (stow -R)
+./install.sh            # развернуть все пакеты (stow -R) + pkg install
 ./install.sh --dry-run  # показать действия, ничего не менять
 ./install.sh --unstow   # снять ссылки пакетов
+./install.sh --skip-packages # только конфиги, без установки программ
 ./install.sh zsh        # только один пакет
 
 config status        # git -C ~/Termux-dotfiles status
