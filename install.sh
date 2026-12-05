@@ -290,14 +290,16 @@ if (( DO_CONFIGS )); then
 fi
 
 if (( DO_MEDIA && ! UNSTOW )); then
-    if [[ -d /sdcard ]]; then
+    if [[ -d /sdcard && -w /sdcard ]]; then
         if (( DRY_RUN )); then
             printf 'dry-run: mkdir -p /sdcard/Download/{Anime,Audio,Video}\n'
         else
-            mkdir -p /sdcard/Download/Anime /sdcard/Download/Audio /sdcard/Download/Video
+            mkdir -p /sdcard/Download/Anime /sdcard/Download/Audio /sdcard/Download/Video || {
+                echo "install.sh: не удалось создать медиа-папки, пропускаю" >&2
+            }
         fi
     else
-        echo "install.sh: /sdcard недоступен (termux-setup-storage), пропускаю медиа-папки" >&2
+        echo "install.sh: нет доступа к /sdcard (выполни termux-setup-storage), пропускаю медиа-папки" >&2
     fi
 fi
 
