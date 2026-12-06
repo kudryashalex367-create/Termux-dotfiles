@@ -26,9 +26,8 @@ ya() {
         --ignore-errors \
         -P "/sdcard/Download/Audio" \
         -o "%(title)s.%(ext)s" \
+        --exec "termux-media-scan {}" \
         "$@"
-
-    termux-media-scan "/sdcard/Download/Audio"
 }
 
 # Аниме по сериям: nya [номер_первой_серии] url1 url2 ...
