@@ -8,6 +8,25 @@
 # Конфликтующие файлы не удаляются: они переносятся в backup-root.
 set -euo pipefail
 
+REPO_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
+log() {
+    local line="$*"
+    if [[ "$line" == *$'\033'* && ! -t 1 ]]; then
+        line="$(printf '%s' "$line" | sed $'s/\033\\[[0-9;]*[mK]//g')"
+    fi
+    printf '%s\n' "$line"
+}
+
+# Общий визуальный слой (палитра, баннер, шаги, сводка) из installer/lib/ui.sh
+# shellcheck source=installer/lib/ui.sh
+source "$REPO_DIR/installer/lib/ui.sh"
+UI_TITLE="zev1ce / termux"
+UI_SUBTITLE="Android ${UI_SEP} Termux"
+
+warn() { log "  ${C_YELLOW}${UI_WARN} $*${C_RESET}"; }
+die()  { log "  ${C_RED}${UI_FAIL} $*${C_RESET}" >&2; exit 1; }
+
 DRY_RUN=0
 [[ "${DOTFILES_DRY_RUN:-0}" == "1" ]] && DRY_RUN=1
 UNSTOW=0
@@ -33,7 +52,7 @@ usage() {
   --skip-packages        не устанавливать пакеты Termux из pkglist
   --skip-omz             не ставить oh-my-zsh и плагины
   --skip-configs         не разворачивать конфиги через Stow
-  --skip-media           не создавать медиа-папки в /sdcard/Download
+  --skip-media           не создавать медиа-папки в хранилище
   --chsh                 сменить shell на zsh
   --dir DIR              каталог с пакетами (по умолчанию — каталог install.sh)
   --target DIR           куда разворачивать (по умолчанию $HOME)
@@ -65,7 +84,7 @@ while (($#)); do
 done
 
 if [[ -z "$DOTFILES_DIR" ]]; then
-    DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    DOTFILES_DIR="$REPO_DIR"
 fi
 [[ -n "$BACKUP_ROOT" ]] || BACKUP_ROOT="$DOTFILES_DIR/dotfiles-backup"
 if [[ ! -d "$DOTFILES_DIR" ]]; then
@@ -91,18 +110,8 @@ choose_items() {
     local title="$1"; shift
     local -a raw=("$@") names=() on=() selected=()
     local i tok answer mark mark_color width=0 item
-    local c_reset='' c_bold='' c_dim='' c_green='' c_cyan=''
-    local arrow='>' ok='x' off='.'
-    if [[ -t 2 && -z "${NO_COLOR:-}" ]]; then
-        c_reset=$'\033[0m'; c_bold=$'\033[1m'; c_dim=$'\033[2m'
-        c_green=$'\033[32m'; c_cyan=$'\033[36m'
-        if [[ "${TERM:-}" == *256color* || "${COLORTERM:-}" == truecolor ]]; then
-            c_green=$'\033[38;5;84m'; c_cyan=$'\033[38;5;45m'
-        fi
-    fi
-    case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
-        *UTF-8*|*utf8*|*UTF8*) arrow='›'; ok='✓'; off='·' ;;
-    esac
+    local arrow="$UI_ARROW" ok="$UI_OK" off="·"
+    (( UI_UTF8 )) || { arrow='>'; ok='x'; off='.'; }
     for i in "${!raw[@]}"; do
         item="${raw[i]}"
         if [[ "$item" == '!'* ]]; then item="${item#!}"; on[i]=0; else on[i]=1; fi
@@ -110,15 +119,15 @@ choose_items() {
         (( ${#item} > width )) && width=${#item}
     done
     while true; do
-        printf '  %s%s%s %s%s%s\n' "$c_cyan" "$arrow" "$c_reset" "$c_bold" "$title" "$c_reset" >&2
+        printf '  %s%s%s %s%s%s\n' "$C_VIOLET" "$arrow" "$C_RESET" "$C_BOLD" "$title" "$C_RESET" >&2
         for i in "${!names[@]}"; do
-            if [[ ${on[i]} == 1 ]]; then mark=$ok; mark_color=$c_green; else mark=$off; mark_color=$c_dim; fi
+            if [[ ${on[i]} == 1 ]]; then mark=$ok; mark_color=$C_GREEN; else mark=$off; mark_color=$C_DIM; fi
             printf '    %s%2d)%s %-*s  %s%s%s\n' \
-                "$c_cyan" "$((i + 1))" "$c_reset" "$width" "${names[i]}" \
-                "$mark_color" "$mark" "$c_reset" >&2
+                "$C_VIOLET" "$((i + 1))" "$C_RESET" "$width" "${names[i]}" \
+                "$mark_color" "$mark" "$C_RESET" >&2
         done
         printf '  %s%s%s %sНомера через пробел переключают; a — все, n — ничего, Enter — применить:%s ' \
-            "$c_cyan" "$arrow" "$c_reset" "$c_dim" "$c_reset" >&2
+            "$C_VIOLET" "$arrow" "$C_RESET" "$C_DIM" "$C_RESET" >&2
         IFS= read -r answer || { printf '\n' >&2; exit 1; }
         case "$answer" in
             '') break ;;
@@ -129,7 +138,7 @@ choose_items() {
                     if [[ "$tok" =~ ^[0-9]+$ ]] && ((tok >= 1 && tok <= ${#names[@]})); then
                         i=$((tok - 1)); on[i]=$((1 - on[i]))
                     else
-                        printf '    %sПропускаю: %s%s\n' "$c_dim" "$tok" "$c_reset" >&2
+                        printf '    %sПропускаю: %s%s\n' "$C_DIM" "$tok" "$C_RESET" >&2
                     fi
                 done
                 ;;
@@ -137,10 +146,10 @@ choose_items() {
     done
     for i in "${!names[@]}"; do [[ ${on[i]} == 1 ]] && selected+=("${names[i]}"); done
     if ((${#selected[@]})); then
-        printf '  %s%s%s %sВыбрано:%s %s\n' "$c_cyan" "$arrow" "$c_reset" "$c_dim" "$c_reset" "${selected[*]}" >&2
+        printf '  %s%s%s %sВыбрано:%s %s\n' "$C_VIOLET" "$arrow" "$C_RESET" "$C_DIM" "$C_RESET" "${selected[*]}" >&2
         printf '%s\n' "${selected[@]}"
     else
-        printf '  %s%s%s %sНичего не выбрано%s\n' "$c_cyan" "$arrow" "$c_reset" "$c_dim" "$c_reset" >&2
+        printf '  %s%s%s %sНичего не выбрано%s\n' "$C_VIOLET" "$arrow" "$C_RESET" "$C_DIM" "$C_RESET" >&2
     fi
 }
 
@@ -160,9 +169,26 @@ if (( INTERACTIVE )); then
     has_item "сменить shell на zsh" "${CHOSEN[@]}" && DO_CHSH=1 || DO_CHSH=0
 fi
 
+# Сколько шагов реально выполнится (для прогресса)
+TOTAL_STEPS=0
+(( DO_PKGS && ! UNSTOW )) && TOTAL_STEPS=$((TOTAL_STEPS + 1))
+(( DO_OMZ && ! UNSTOW )) && TOTAL_STEPS=$((TOTAL_STEPS + 1))
+(( DO_CONFIGS )) && TOTAL_STEPS=$((TOTAL_STEPS + 1))
+(( DO_MEDIA && ! UNSTOW )) && TOTAL_STEPS=$((TOTAL_STEPS + 1))
+(( DO_CHSH && ! UNSTOW )) && TOTAL_STEPS=$((TOTAL_STEPS + 1))
+(( TOTAL_STEPS )) || TOTAL_STEPS=1
+
+TOTAL_START=$(_now)
+_banner
+
 PKGLIST="$DOTFILES_DIR/pkglists/.config/pkglist_termux.txt"
-if (( DO_PKGS && ! UNSTOW )) && [[ -f "$PKGLIST" ]]; then
-    if command -v pkg >/dev/null 2>&1; then
+if (( DO_PKGS && ! UNSTOW )); then
+    step "Пакеты Termux"
+    if ! command -v pkg >/dev/null 2>&1; then
+        step_skip "pkg не найден"
+    elif [[ ! -f "$PKGLIST" ]]; then
+        step_skip "нет $PKGLIST"
+    else
         TERMUX_PKGS=()
         while IFS= read -r line; do
             line="${line%%#*}"
@@ -170,54 +196,61 @@ if (( DO_PKGS && ! UNSTOW )) && [[ -f "$PKGLIST" ]]; then
         done < "$PKGLIST"
         if ((${#TERMUX_PKGS[@]})); then
             if (( DRY_RUN )); then
-                printf 'dry-run: pkg update -y && pkg install -y %s\n' "${TERMUX_PKGS[*]}"
+                step_done "dry-run: pkg install ${#TERMUX_PKGS[@]} пакетов"
+                log "  ${C_DIM}${UI_DRY} pkg update -y && pkg install -y ${TERMUX_PKGS[*]}${C_RESET}"
             else
-                pkg update -y || { echo "install.sh: pkg update не удался" >&2; exit 1; }
-                pkg install -y "${TERMUX_PKGS[@]}" || { echo "install.sh: pkg install не удался" >&2; exit 1; }
+                pkg update -y || die "pkg update не удался"
+                pkg install -y "${TERMUX_PKGS[@]}" || die "pkg install не удался"
+                step_done "установлено ${#TERMUX_PKGS[@]} пакетов"
             fi
+        else
+            step_skip "список пакетов пуст"
         fi
-    else
-        echo "install.sh: pkg не найден, пропускаю установку пакетов Termux" >&2
     fi
 fi
 
 if (( DO_OMZ && ! UNSTOW )); then
+    step "oh-my-zsh и плагины"
     OMZ_DIR="$HOME/.oh-my-zsh"
     PLUGINS_DIR="${ZSH_CUSTOM:-$OMZ_DIR/custom}/plugins"
     if [[ ! -d "$OMZ_DIR" ]]; then
         if (( DRY_RUN )); then
-            printf 'dry-run: установка oh-my-zsh\n'
+            log "  ${C_DIM}${UI_DRY} установка oh-my-zsh${C_RESET}"
         else
-            RUNZSH=no KEEP_ZSHRC=yes CHSH=no sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended || {
-                echo "install.sh: не удалось установить oh-my-zsh" >&2
-                exit 1
-            }
+            RUNZSH=no KEEP_ZSHRC=yes CHSH=no sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended || die "не удалось установить oh-my-zsh"
         fi
     fi
     for plugin in zsh-autosuggestions zsh-syntax-highlighting; do
         [[ -d "$PLUGINS_DIR/$plugin" ]] && continue
         if (( DRY_RUN )); then
-            printf 'dry-run: git clone %s\n' "$plugin"
+            log "  ${C_DIM}${UI_DRY} git clone $plugin${C_RESET}"
         else
-            git clone --depth=1 "https://github.com/zsh-users/$plugin.git" "$PLUGINS_DIR/$plugin" || {
-                echo "install.sh: не удалось клонировать $plugin" >&2
-                exit 1
-            }
+            git clone --depth=1 "https://github.com/zsh-users/$plugin.git" "$PLUGINS_DIR/$plugin" || die "не удалось клонировать $plugin"
         fi
     done
+    step_done "oh-my-zsh готов"
 fi
 
 BK=""
 BACKED_UP=0
 
 if (( DO_CONFIGS )); then
+    if (( UNSTOW )); then step "Удаление ссылок (stow -D)"; else step "Развёртывание конфигов (stow)"; fi
     if ! command -v stow >/dev/null 2>&1; then
-        echo "install.sh: GNU Stow не установлен (пакет stow)" >&2
+        step_fail "GNU Stow не установлен (пакет stow)"
         exit 1
     fi
 
     if ((${#PKGS[@]} == 0)); then
-        mapfile -t PKGS < <(find "$DOTFILES_DIR" -maxdepth 1 -mindepth 1 -type d ! -name '.*' ! -name 'installer' ! -name 'dotfiles-backup' -printf '%f\n' | sort)
+        for d in "$DOTFILES_DIR"/*/; do
+            [[ -d "$d" ]] || continue
+            d="${d%/}"; d="${d##*/}"
+            case "$d" in .*|installer|dotfiles-backup) continue ;; esac
+            PKGS+=("$d")
+        done
+        if ((${#PKGS[@]})); then
+            mapfile -t PKGS < <(printf '%s\n' "${PKGS[@]}" | sort)
+        fi
         if (( INTERACTIVE )); then
             mapfile -t PKGS < <(choose_items "Пакеты конфигов" "${PKGS[@]}")
         fi
@@ -237,7 +270,7 @@ if (( DO_CONFIGS )); then
         fi
 
         if (( DRY_RUN )); then
-            printf 'dry-run: резервная копия %s -> %s/%s\n' "$dst" "$BK" "$rel"
+            log "  ${C_DIM}${UI_DRY} резервная копия $dst -> $BK/$rel${C_RESET}"
             return 0
         fi
 
@@ -253,12 +286,9 @@ if (( DO_CONFIGS )); then
 
         if (( UNSTOW )); then
             if (( DRY_RUN )); then
-                stow -n -v "${stow_args[@]}" -D "$p" 2>&1 | { grep -v '^WARNING: in simulation mode' || true; }
+                stow -n -v "${stow_args[@]}" -D "$p" 2>&1 | { grep -v '^WARNING: in simulation mode' || true; } || true
             else
-                stow "${stow_args[@]}" -D "$p" || {
-                    echo "install.sh: не удалось удалить ссылки пакета $p" >&2
-                    exit 1
-                }
+                stow "${stow_args[@]}" -D "$p" || die "не удалось удалить ссылки пакета $p"
             fi
             continue
         fi
@@ -278,41 +308,64 @@ if (( DO_CONFIGS )); then
         done < <(find "$DOTFILES_DIR/$p" -type f -print0)
 
         if (( DRY_RUN )); then
-            stow -n -v "${stow_args[@]}" -R "$p" 2>&1 | { grep -v '^WARNING: in simulation mode' || true; }
+            stow -n -v "${stow_args[@]}" -R "$p" 2>&1 | { grep -v '^WARNING: in simulation mode' || true; } || true
         else
-            stow "${stow_args[@]}" -R "$p" || {
-                echo "install.sh: Stow не смог развернуть пакет $p" >&2
-                (( BACKED_UP )) && echo "install.sh: конфликты сохранены в $BK" >&2
-                exit 1
-            }
+            stow "${stow_args[@]}" -R "$p" || die "Stow не смог развернуть пакет $p"
         fi
     done
+    step_done "конфиги обработаны"
 fi
 
 if (( DO_MEDIA && ! UNSTOW )); then
-    if [[ -d /sdcard && -w /sdcard ]]; then
+    step "Медиа-папки"
+    MEDIA_DIR=""
+    if [[ -d "$HOME/storage/downloads" ]]; then
+        MEDIA_DIR="$HOME/storage/downloads"
+    elif [[ -d /sdcard && -w /sdcard ]]; then
+        MEDIA_DIR="/sdcard/Download"
+    fi
+    if [[ -n "$MEDIA_DIR" ]]; then
         if (( DRY_RUN )); then
-            printf 'dry-run: mkdir -p /sdcard/Download/{Anime,Audio,Video}\n'
+            log "  ${C_DIM}${UI_DRY} mkdir -p $MEDIA_DIR/{Anime,Audio,Video}${C_RESET}"
         else
-            mkdir -p /sdcard/Download/Anime /sdcard/Download/Audio /sdcard/Download/Video || {
-                echo "install.sh: не удалось создать медиа-папки, пропускаю" >&2
-            }
+            mkdir -p "$MEDIA_DIR/Anime" "$MEDIA_DIR/Audio" "$MEDIA_DIR/Video" || warn "не удалось создать медиа-папки"
         fi
+        step_done "медиа: $MEDIA_DIR"
     else
-        echo "install.sh: нет доступа к /sdcard (выполни termux-setup-storage), пропускаю медиа-папки" >&2
+        step_skip "нет доступа к хранилищу (termux-setup-storage)"
     fi
 fi
 
 if (( DO_CHSH && ! UNSTOW )); then
+    step "Смена shell на zsh"
     if (( DRY_RUN )); then
-        printf 'dry-run: chsh -s zsh\n'
+        log "  ${C_DIM}${UI_DRY} chsh -s zsh${C_RESET}"
+        step_done "запланировано"
+    elif ! command -v zsh >/dev/null 2>&1; then
+        step_skip "zsh не установлен"
+    elif chsh -s zsh 2>/dev/null; then
+        step_done "shell: zsh"
     else
-        chsh -s zsh || { echo "install.sh: не удалось сменить shell на zsh" >&2; exit 1; }
+        step_skip "chsh не сработал; укажи zsh в ~/.termux/shell"
     fi
 fi
 
-if (( DO_CONFIGS && BACKED_UP )); then
-    echo "готово (резервные копии конфликтов: $BK)"
-else
-    echo "готово"
+_section "Итог"
+if ((${#STEP_RESULTS[@]})); then
+    for entry in "${STEP_RESULTS[@]}"; do
+        IFS='|' read -r status name sec <<<"$entry"
+        case "$status" in
+            ok)   icon="$UI_OK";   color="$C_GREEN" ;;
+            skip) icon="$UI_SKIP"; color="$C_YELLOW" ;;
+            *)    icon="$UI_FAIL"; color="$C_RED" ;;
+        esac
+        log "  ${color}${icon}${C_RESET} ${name} ${C_DIM}${UI_SEP} ${sec}${C_RESET}"
+    done
+    _rule
 fi
+_field "Время" "$(_elapsed_since "$TOTAL_START")"
+_field "Выполнено" "$DONE"
+_field "Пропущено" "$SKIPPED"
+_field "Ошибки" "$FAILED"
+if (( DO_CONFIGS && BACKED_UP )); then _field "Бэкапы" "$BK"; fi
+_rule
