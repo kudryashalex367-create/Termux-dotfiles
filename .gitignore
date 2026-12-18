@@ -1,8 +1,0 @@
-# Backups and temp files
-*~
-*.swp
-*.swo
-.DS_Store
-
-# Stow backup dirs
-/dotfiles-backup/
