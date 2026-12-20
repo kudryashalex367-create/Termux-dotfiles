@@ -1,0 +1,21 @@
+# Termux-пакеты (единственный источник правды для setup.sh).
+# Один пакет на строку, строки с # игнорируются.
+aria2
+bat
+curl
+eza
+fastfetch
+fd
+ffmpeg
+fzf
+git
+jq
+openssh
+python-yt-dlp
+ripgrep
+starship
+stow
+tealdeer
+termux-api
+tmux
+zsh
