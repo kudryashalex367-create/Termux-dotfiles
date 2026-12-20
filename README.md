@@ -65,11 +65,13 @@ chmod +x setup.sh
 
 | Команда | Формат | Куда сохраняет |
 | :-- | :-- | :-- |
-| `y <url>` | MP4 | `/sdcard/Download/Video/` |
-| `ya <url>` | M4A/Opus + обложка | `/sdcard/Download/Audio/` |
-| `nya [N] <url...>` | MKV (серии с N) | `/sdcard/Download/Anime/` |
+| `y <url>` | MP4 + метаданные | `/sdcard/Download/Video/` |
+| `ya <url>` | M4A/Opus + обложка, SponsorBlock | `/sdcard/Download/Audio/` |
+| `nya [N] <url...>` | MKV (серии с N), возобновление | `/sdcard/Download/Anime/` |
 | `scan` | ручной `termux-media-scan` | `/sdcard/Download/` |
 | `update` | `pkg update && pkg upgrade` | — |
+
+Все три медиа-команды после скачивания регистрируют файл через `termux-media-scan`, прерванная закачка продолжается (`--continue`), уже скачанное не перезаписывается.
 
 ## (≧▽≦) Управление дотфайлами
 

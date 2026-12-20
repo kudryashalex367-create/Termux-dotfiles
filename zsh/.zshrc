@@ -14,51 +14,87 @@ source "$ZSH/oh-my-zsh.sh"
 export PATH="$PATH:$HOME/.local/bin"
 
 # ── Медиа (yt-dlp -> /sdcard/Download, автоскан в Галерею) ───────
-# Видео в MP4
-alias y='yt-dlp -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/best" --merge-output-format mp4 -P "/sdcard/Download/Video" -o "%(title)s.%(ext)s" --exec "termux-media-scan {}"'
+_media_scan() {
+    command -v termux-media-scan >/dev/null 2>&1 && termux-media-scan "$@"
+}
 
-# Аудио в M4A/Opus с обложкой и метаданными
+# y <url...> — видео в MP4
+y() {
+    if (($# == 0)); then
+        echo "использование: y <url...>" >&2
+        return 1
+    fi
+
+    yt-dlp \
+        -f 'bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/best' \
+        --merge-output-format mp4 \
+        --embed-metadata \
+        --continue \
+        --no-overwrites \
+        --ignore-errors \
+        -P "/sdcard/Download/Video" \
+        -o "%(title)s.%(ext)s" \
+        --exec "termux-media-scan {} || true" \
+        "$@"
+}
+
+# ya <url...> — аудио в M4A/Opus с обложкой; SponsorBlock режет рекламу/интро
 ya() {
+    if (($# == 0)); then
+        echo "использование: ya <url...>" >&2
+        return 1
+    fi
+
     yt-dlp \
         -f 'ba[ext=opus]/ba[ext=m4a]/ba' \
         --embed-thumbnail \
-        --add-metadata \
+        --convert-thumbnails jpg \
+        --embed-metadata \
+        --sponsorblock-remove sponsor,selfpromo,interaction,intro,outro,music_offtopic \
         --continue \
         --no-overwrites \
         --ignore-errors \
         -P "/sdcard/Download/Audio" \
         -o "%(title)s.%(ext)s" \
-        --exec "termux-media-scan {}" \
+        --exec "termux-media-scan {} || true" \
         "$@"
 }
 
-# Аниме по сериям: nya [номер_первой_серии] url1 url2 ...
+# nya [номер_первой_серии] <url...> — аниме по сериям в MKV
 nya() {
     local current_ep=1
-    if [[ "$1" =~ ^[0-9]+$ ]]; then
+    if [[ "${1:-}" =~ ^[0-9]+$ ]]; then
         current_ep="$1"
         shift
     fi
+    if (($# == 0)); then
+        echo "использование: nya [номер_серии] <url...>" >&2
+        return 1
+    fi
 
+    local url
     for url in "$@"; do
         echo -e "\n==> Скачивание серии $current_ep..."
 
-        yt-dlp -f "bv*+ba/best" \
+        yt-dlp -f 'bv*+ba/best' \
           --merge-output-format mkv \
-          --embed-subs --embed-thumbnail --embed-chapters --add-metadata \
-          --sub-langs "ru.*,en.*,all" \
+          --embed-subs --embed-thumbnail --embed-chapters --embed-metadata \
+          --sub-langs 'ru.*,en.*,all' \
+          --sponsorblock-remove sponsor,selfpromo,interaction,intro,outro,music_offtopic \
           --fragment-retries infinite --concurrent-fragments 5 --legacy-server-connect \
+          --continue --no-overwrites --ignore-errors \
           --downloader aria2c \
-          --downloader-args "aria2c:--console-log-level=warn --summary-interval=0" \
+          --downloader-args 'aria2c:--console-log-level=warn --summary-interval=0' \
           -P "/sdcard/Download/Anime" \
           -o "Серия_${current_ep}.%(ext)s" \
+          --exec "termux-media-scan {} || true" \
           "$url"
 
-        ((current_ep++))
+        current_ep=$((current_ep + 1))
     done
 
     echo -e "\n==> Сканирование папки Anime..."
-    termux-media-scan -r "/sdcard/Download/Anime"
+    _media_scan -r "/sdcard/Download/Anime"
 }
 
 # Ручной скан глобальной папки Download
