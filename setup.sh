@@ -13,6 +13,7 @@ UI_TITLE="zev1ce / termux"
 UI_SUBTITLE="Android ${UI_SEP} Termux"
 
 DRY_RUN=0
+VERBOSE=0
 ASSUME_YES=0
 UNSTOW=0
 DO_PKGS=1
