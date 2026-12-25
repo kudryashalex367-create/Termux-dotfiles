@@ -126,6 +126,15 @@ check_contains "termux compact block speed" "$compact_out" "1.5MiB/s"
 check_contains "termux compact block eta" "$compact_out" "осталось 00:10"
 check_contains "termux compact block total" "$compact_out" "всего скачать 123.45MiB"
 
+# apt/pkg: общее число пакетов берётся из сводки apt, а не из числа missing
+_ui_progress_reset apt "Установка пакетов" 15
+_ui_progress_feed '0 upgraded, 2 newly installed, 0 to remove and 0 not upgraded.'
+_ui_progress_feed 'Setting up libfoo (1.0) ...'
+_ui_progress_feed 'Setting up ffmpeg (1.0) ...'
+check_eq "termux apt total from summary" "$(_ui_progress_count)" "2/2"
+check_eq "termux apt phase setup" "$_UI_P_PHASE" "настройка"
+check_eq "termux apt done count" "$_UI_P_DONE" "2"
+
 # во время обычного шага под заголовком идёт живая строка действия
 _UI_STEP_LIVE=1
 _UI_STEP_TITLE="Пакеты Termux"

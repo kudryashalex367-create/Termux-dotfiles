@@ -225,6 +225,10 @@ install_packages() {
         step_fail "pkg update завершился с ошибкой"
         return 0
     fi
+    if ! run_quiet "Обновление установленных пакетов" pkg upgrade -y; then
+        step_fail "pkg upgrade завершился с ошибкой"
+        return 0
+    fi
     UI_STREAM_TOTAL_HINT="${#missing[@]}"
     if ! run_quiet "Установка пакетов Termux (${#missing[@]})" pkg install -y "${missing[@]}"; then
         unset UI_STREAM_TOTAL_HINT || true
