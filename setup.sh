@@ -32,6 +32,18 @@ LOG_FILE="/dev/null"
 
 log() {
     local line="$*" plain="$*"
+    if (( UI_LIVE_TTY && _UI_STEP_LIVE )) && [[ "${_UI_LOG_FORCE:-0}" != 1 ]]; then
+        if [[ "$line" == *$'\033'* ]]; then
+            plain="$(printf '%s' "$line" | sed $'s/\033\\[[0-9;]*[mK]//g')"
+        fi
+        if [[ -n "${LOG_FILE:-}" && "$LOG_FILE" != "/dev/null" ]]; then
+            printf '%s\n' "$plain" >> "$LOG_FILE" 2>/dev/null || true
+        fi
+        if declare -F _ui_step_note >/dev/null 2>&1; then
+            _ui_step_note "$plain"
+        fi
+        return 0
+    fi
     if declare -F _ui_before_log >/dev/null 2>&1; then _ui_before_log; fi
     if [[ "$line" == *$'\033'* ]] && { [[ ! -t 1 ]] || [[ "$LOG_FILE" != /dev/null ]]; }; then
         plain="$(printf '%s' "$line" | sed $'s/\033\\[[0-9;]*[mK]//g')"
@@ -43,14 +55,10 @@ log() {
 }
 
 info() {
-    if (( UI_LIVE_TTY && _UI_STEP_LIVE )) && [[ -n "${LOG_FILE:-}" && "$LOG_FILE" != "/dev/null" ]]; then
-        printf '  %s %s\n' "$UI_INFO" "$*" >> "$LOG_FILE" 2>/dev/null || true
-        return 0
-    fi
     log "  ${C_GREY}${UI_INFO}${C_RESET} $*"
 }
 warn() { log "  ${C_YELLOW}${UI_WARN} $*${C_RESET}"; }
-err()  { log "  ${C_RED}${UI_FAIL} $*${C_RESET}" >&2; }
+err()  { _UI_LOG_FORCE=1 log "  ${C_RED}${UI_FAIL} $*${C_RESET}" >&2; }
 die()  {
     err "$*"
     [[ -n "${LOG_FILE:-}" && "$LOG_FILE" != "/dev/null" ]] && err "лог: $LOG_FILE"
@@ -77,6 +85,10 @@ run() {
     if (( DRY_RUN )); then
         log "  ${C_YELLOW}${UI_DRY}${C_RESET} $*"
         return 0
+    fi
+    if (( UI_LIVE_TTY && _UI_STEP_LIVE )); then
+        run_quiet "$*" "$@"
+        return $?
     fi
     [[ -n "${LOG_FILE:-}" && "$LOG_FILE" != "/dev/null" ]] && {
         printf '\n[%s] ' "$(date '+%T')"
@@ -292,7 +304,11 @@ stow_deploy() {
 
         if [[ "$mode" == "unstow" ]]; then
             if (( DRY_RUN )); then
-                stow -n -v "${stow_args[@]}" -D "$p" || warn "dry-run: stow сообщил о нюансах для $p"
+                if (( UI_LIVE_TTY )); then
+                    stow -n -v "${stow_args[@]}" -D "$p" >/dev/null 2>&1 || true
+                else
+                    stow -n -v "${stow_args[@]}" -D "$p" || warn "dry-run: stow сообщил о нюансах для $p"
+                fi
             else
                 run_quiet "Снятие ссылок: $p" stow "${stow_args[@]}" -D "$p" || warn "не удалось снять ссылки пакета $p"
             fi
@@ -313,8 +329,12 @@ stow_deploy() {
         done < <(find "$dir/$p" -type f -print0)
 
         if (( DRY_RUN )); then
-            stow -n -v "${stow_args[@]}" -R "$p" \
-                || warn "dry-run: stow сообщил о конфликтах (в реальном запуске уйдут в бэкап)"
+            if (( UI_LIVE_TTY )); then
+                stow -n -v "${stow_args[@]}" -R "$p" >/dev/null 2>&1 || true
+            else
+                stow -n -v "${stow_args[@]}" -R "$p" \
+                    || warn "dry-run: stow сообщил о конфликтах (в реальном запуске уйдут в бэкап)"
+            fi
         else
             run_quiet "Stow: $p" stow "${stow_args[@]}" -R "$p" || {
                 (( STOW_BACKED_UP )) && err "конфликты сохранены в $bk"
