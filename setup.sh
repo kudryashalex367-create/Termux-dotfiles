@@ -27,26 +27,93 @@ PKGS=()
 TOTAL_START=0
 STEP=0; TOTAL_STEPS=1; DONE=0; SKIPPED=0; FAILED=0; PROCESSED=0
 STEP_RESULTS=()
+LOG_FILE="/dev/null"
 
 log() {
-    local line="$*"
-    if [[ "$line" == *$'\033'* && ! -t 1 ]]; then
-        line="$(printf '%s' "$line" | sed $'s/\033\\[[0-9;]*[mK]//g')"
+    local line="$*" plain="$*"
+    if [[ "$line" == *$'\033'* ]] && { [[ ! -t 1 ]] || [[ "$LOG_FILE" != /dev/null ]]; }; then
+        plain="$(printf '%s' "$line" | sed $'s/\033\\[[0-9;]*[mK]//g')"
     fi
-    printf '%s\n' "$line"
+    if [[ -t 1 ]]; then printf '%s\n' "$line"; else printf '%s\n' "$plain"; fi
+    if [[ -n "${LOG_FILE:-}" && "$LOG_FILE" != "/dev/null" ]]; then
+        printf '%s\n' "$plain" >> "$LOG_FILE" 2>/dev/null || true
+    fi
 }
 
 info() { log "  ${C_GREY}${UI_INFO}${C_RESET} $*"; }
 warn() { log "  ${C_YELLOW}${UI_WARN} $*${C_RESET}"; }
 err()  { log "  ${C_RED}${UI_FAIL} $*${C_RESET}" >&2; }
-die()  { err "$*"; exit 1; }
+die()  {
+    err "$*"
+    [[ -n "${LOG_FILE:-}" && "$LOG_FILE" != "/dev/null" ]] && err "лог: $LOG_FILE"
+    exit 1
+}
+
+init_logging() {
+    if (( DRY_RUN )); then
+        LOG_FILE="/dev/null"
+        return 0
+    fi
+    local default_log=""
+    if [[ -n "${PREFIX:-}" ]]; then
+        default_log="$PREFIX/tmp/termux-dotfiles-setup.log"
+    else
+        default_log="${XDG_CACHE_HOME:-$HOME/.cache}/termux-dotfiles-setup.log"
+    fi
+    LOG_FILE="${DOTFILES_SETUP_LOG:-$default_log}"
+    mkdir -p "$(dirname -- "$LOG_FILE")" 2>/dev/null || true
+    printf 'setup.sh: %s\n' "$(date '+%F %T %Z')" > "$LOG_FILE" 2>/dev/null || LOG_FILE="/dev/null"
+}
 
 run() {
     if (( DRY_RUN )); then
         log "  ${C_YELLOW}${UI_DRY}${C_RESET} $*"
         return 0
     fi
-    "$@"
+    [[ -n "${LOG_FILE:-}" && "$LOG_FILE" != "/dev/null" ]] && {
+        printf '\n[%s] ' "$(date '+%T')"
+        printf '%q ' "$@"
+        printf '\n'
+    } >> "$LOG_FILE" 2>/dev/null || true
+    local rc=0
+    set +e
+    "$@" 2>&1 | tee -a "$LOG_FILE"
+    rc=${PIPESTATUS[0]}
+    set -e
+    (( rc == 0 )) || err "команда завершилась с кодом $rc: $*"
+    return "$rc"
+}
+
+run_quiet() {
+    local label="$1"; shift
+    if (( DRY_RUN )); then
+        log "  ${C_YELLOW}${UI_DRY}${C_RESET} $label: $*"
+        return 0
+    fi
+    { printf '\n[%s] ' "$label"; printf '%q ' "$@"; printf '\n'; } >> "$LOG_FILE" 2>/dev/null || true
+    local tmp engine rc=0
+    tmp="$(mktemp)"
+    engine="$(_ui_detect_engine "$@")"
+    if (( ! UI_LIVE_TTY )); then
+        log "  ${C_GREY}${UI_INFO}${C_RESET} $label"
+    fi
+    if ui_stream_run "$engine" "$label" "$tmp" "${UI_STREAM_TOTAL_HINT:-0}" "$@"; then
+        rc=0
+    else
+        rc=$?
+    fi
+    if (( rc != 0 )); then
+        err "$label: код $rc"
+        if [[ -s "$tmp" ]]; then
+            err "последние строки вывода:"
+            tail -n 20 "$tmp" | sed 's/^/  /' >&2
+        fi
+        err "полный лог: $LOG_FILE"
+        rm -f "$tmp"
+        return "$rc"
+    fi
+    rm -f "$tmp"
+    return 0
 }
 
 usage() {
@@ -134,14 +201,17 @@ install_packages() {
 
     command -v pkg >/dev/null 2>&1 || { step_fail "pkg не найден (запустите в Termux)"; return 0; }
 
-    if ! run pkg update -y; then
+    if ! run_quiet "Обновление списков пакетов" pkg update -y; then
         step_fail "pkg update завершился с ошибкой"
         return 0
     fi
-    if ! run pkg install -y "${missing[@]}"; then
+    UI_STREAM_TOTAL_HINT="${#missing[@]}"
+    if ! run_quiet "Установка пакетов Termux (${#missing[@]})" pkg install -y "${missing[@]}"; then
+        unset UI_STREAM_TOTAL_HINT || true
         step_fail "не удалось установить часть пакетов"
         return 0
     fi
+    unset UI_STREAM_TOTAL_HINT || true
     step_done "установлено пакетов: ${#missing[@]}"
 }
 
@@ -160,7 +230,7 @@ ensure_omz() {
     fi
 
     if [[ ! -d "$base" ]]; then
-        if ! run git clone --depth=1 https://github.com/ohmyzsh/ohmyzsh.git "$base"; then
+        if ! run_quiet "Установка oh-my-zsh" git clone --depth=1 https://github.com/ohmyzsh/ohmyzsh.git "$base"; then
             warn "не удалось установить oh-my-zsh"
             step_fail "oh-my-zsh"
             return 0
@@ -170,7 +240,7 @@ ensure_omz() {
     local plugin
     for plugin in zsh-autosuggestions zsh-syntax-highlighting; do
         [[ -d "$base/custom/plugins/$plugin" ]] && continue
-        run git clone --depth=1 "https://github.com/zsh-users/$plugin.git" \
+        run_quiet "Установка плагина $plugin" git clone --depth=1 "https://github.com/zsh-users/$plugin.git" \
             "$base/custom/plugins/$plugin" || warn "не удалось установить плагин $plugin"
     done
     step_done "oh-my-zsh и плагины готовы"
@@ -216,7 +286,7 @@ stow_deploy() {
             if (( DRY_RUN )); then
                 stow -n -v "${stow_args[@]}" -D "$p" || warn "dry-run: stow сообщил о нюансах для $p"
             else
-                run stow "${stow_args[@]}" -D "$p" || warn "не удалось снять ссылки пакета $p"
+                run_quiet "Снятие ссылок: $p" stow "${stow_args[@]}" -D "$p" || warn "не удалось снять ссылки пакета $p"
             fi
             continue
         fi
@@ -238,7 +308,7 @@ stow_deploy() {
             stow -n -v "${stow_args[@]}" -R "$p" \
                 || warn "dry-run: stow сообщил о конфликтах (в реальном запуске уйдут в бэкап)"
         else
-            run stow "${stow_args[@]}" -R "$p" || {
+            run_quiet "Stow: $p" stow "${stow_args[@]}" -R "$p" || {
                 (( STOW_BACKED_UP )) && err "конфликты сохранены в $bk"
                 die "Stow не смог развернуть пакет $p"
             }
@@ -331,9 +401,11 @@ print_plan() {
     (( DO_CHSH )) && _field "Shell" "сменить на zsh" || _field "Shell" "без изменений"
     _field "Бэкап" "$BACKUP_ROOT"
     if (( DRY_RUN )); then
+        _field "Лог" "не создаётся (dry-run)"
         _field "Режим" "dry-run (изменения не вносятся)"
         return 0
     fi
+    _field "Лог" "$LOG_FILE"
     if (( ! ASSUME_YES )); then
         log ""
         if ! _confirm "Выполнить установку?" y; then
@@ -369,12 +441,14 @@ print_summary() {
     (( DRY_RUN )) && done_label="Запланировано"
     _field "Время" "$(_elapsed_since "$TOTAL_START")"
     _field "$done_label" "${C_GREEN}${DONE}${C_RESET} ${UI_SEP} Пропущено: ${C_YELLOW}${SKIPPED}${C_RESET} ${UI_SEP} Ошибки: ${C_RED}${FAILED}${C_RESET}"
+    if (( ! DRY_RUN )); then _field "Лог" "$LOG_FILE"; fi
     _rule
 }
 
 main() {
     parse_args "$@"
     TOTAL_START=$(_now)
+    init_logging
     _banner
     preflight
     load_pkglist
@@ -405,4 +479,6 @@ main() {
     print_summary
 }
 
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi

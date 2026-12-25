@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck disable=SC1091
+source "$ROOT/setup.sh"
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+fails=0
+check_eq() {
+    local name="$1" got="$2" want="$3"
+    if [[ "$got" == "$want" ]]; then
+        printf 'ok   %s\n' "$name"
+    else
+        printf 'FAIL %s (got: %q, want: %q)\n' "$name" "$got" "$want" >&2
+        fails=$((fails + 1))
+    fi
+}
+check_contains() {
+    local name="$1" got="$2" want="$3"
+    if [[ "$got" == *"$want"* ]]; then
+        printf 'ok   %s\n' "$name"
+    else
+        printf 'FAIL %s (нет: %q)\n---\n%s\n---\n' "$name" "$want" "$got" >&2
+        fails=$((fails + 1))
+    fi
+}
+check_not_contains() {
+    local name="$1" got="$2" bad="$3"
+    if [[ "$got" != *"$bad"* ]]; then
+        printf 'ok   %s\n' "$name"
+    else
+        printf 'FAIL %s (лишнее: %q)\n---\n%s\n---\n' "$name" "$bad" "$got" >&2
+        fails=$((fails + 1))
+    fi
+}
+
+# ── лог: путь, перезапись, fallback, dry-run ───────────────────────────────
+old_prefix="${PREFIX:-}"
+old_prefix_set="${PREFIX+x}"
+old_xdg="${XDG_CACHE_HOME:-}"
+old_xdg_set="${XDG_CACHE_HOME+x}"
+old_dotlog="${DOTFILES_SETUP_LOG:-}"
+old_dotlog_set="${DOTFILES_SETUP_LOG+x}"
+unset DOTFILES_SETUP_LOG
+
+PREFIX="$WORK/prefix"
+mkdir -p "$PREFIX/tmp"
+printf 'old-content\n' > "$PREFIX/tmp/termux-dotfiles-setup.log"
+DRY_RUN=0
+init_logging
+check_eq "termux log path" "$LOG_FILE" "$PREFIX/tmp/termux-dotfiles-setup.log"
+check_not_contains "termux log overwritten" "$(cat "$LOG_FILE")" "old-content"
+check_contains "termux log header" "$(cat "$LOG_FILE")" "setup.sh:"
+
+unset PREFIX
+XDG_CACHE_HOME="$WORK/cache"
+mkdir -p "$XDG_CACHE_HOME"
+init_logging
+check_eq "termux log fallback path" "$LOG_FILE" "$WORK/cache/termux-dotfiles-setup.log"
+
+DRY_RUN=1
+init_logging
+check_eq "termux dry-run no log" "$LOG_FILE" "/dev/null"
+DRY_RUN=0
+
+[[ -n "$old_prefix_set" ]] && PREFIX="$old_prefix" || unset PREFIX
+[[ -n "$old_xdg_set" ]] && XDG_CACHE_HOME="$old_xdg" || unset XDG_CACHE_HOME
+[[ -n "$old_dotlog_set" ]] && DOTFILES_SETUP_LOG="$old_dotlog" || unset DOTFILES_SETUP_LOG
+
+# ── run_quiet: потоковый прогресс, полный лог, ошибка ──────────────────────
+mkdir -p "$WORK/bin"
+cat > "$WORK/bin/pkg" <<'MOCK'
+#!/usr/bin/env bash
+if [[ "${MOCK_PKG_MODE:-ok}" == "fail" ]]; then
+    printf 'pkg-fail-out\n'
+    printf 'pkg-fail-err\n' >&2
+    exit 4
+fi
+printf 'Get:1 https://example foo 1.0 [10 kB]\n'
+printf '(Reading database ... 5 files and directories currently installed.)\n'
+printf 'Unpacking foo (1.0) ...\n'
+printf 'Setting up foo (1.0) ...\n'
+printf 'Setting up bar (2.0) ...\n'
+MOCK
+chmod +x "$WORK/bin/pkg"
+
+PATH="$WORK/bin:$PATH"
+UI_LIVE_TTY=0
+UI_TTY=0
+NO_TUI=1
+LOG_FILE="$WORK/pkg.log"
+: > "$LOG_FILE"
+out="$(run_quiet "Установка пакетов" pkg install -y foo bar)"
+check_contains "termux run_quiet label" "$out" "Установка пакетов"
+check_contains "termux run_quiet unpacking" "$out" "распаковка"
+check_contains "termux run_quiet setup" "$out" "настройка"
+check_contains "termux run_quiet done" "$out" "2"
+check_not_contains "termux run_quiet no cr" "$out" $'\r'
+check_not_contains "termux run_quiet no ansi" "$out" $'\033'
+check_contains "termux log raw output" "$(cat "$LOG_FILE")" "Setting up bar (2.0)"
+check_contains "termux log command" "$(cat "$LOG_FILE")" "pkg install -y foo bar"
+
+# dry-run не запускает команду
+DRY_RUN=1
+out="$(run_quiet "Установка пакетов" pkg install -y foo)"
+DRY_RUN=0
+check_contains "termux run_quiet dry-run" "$out" "[dry]"
+check_contains "termux run_quiet dry-run label" "$out" "Установка пакетов"
+
+# ошибка: код возврата, хвост, лог
+: > "$LOG_FILE"
+set +e
+export MOCK_PKG_MODE=fail
+fail_out="$(run_quiet "Падение pkg" pkg install -y foo 2>&1)"
+fail_rc=$?
+unset MOCK_PKG_MODE
+set -e
+check_eq "termux run_quiet failure code" "$fail_rc" "4"
+check_contains "termux run_quiet failure line" "$fail_out" "Падение pkg: код 4"
+check_contains "termux run_quiet failure tail" "$fail_out" "pkg-fail-out"
+check_contains "termux run_quiet failure log hint" "$fail_out" "полный лог: $LOG_FILE"
+check_contains "termux failure raw logged" "$(cat "$LOG_FILE")" "pkg-fail-err"
+
+if (( fails > 0 )); then
+    printf '%s checks failed\n' "$fails" >&2
+    exit 1
+fi
+echo "all termux setup UI checks passed"
