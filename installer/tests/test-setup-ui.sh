@@ -95,6 +95,7 @@ LOG_FILE="$WORK/pkg.log"
 : > "$LOG_FILE"
 out="$(run_quiet "Установка пакетов" pkg install -y foo bar)"
 check_contains "termux run_quiet label" "$out" "Установка пакетов"
+check_contains "termux run_quiet fetch package" "$out" "пакет foo"
 check_contains "termux run_quiet unpacking" "$out" "распаковка"
 check_contains "termux run_quiet setup" "$out" "настройка"
 check_contains "termux run_quiet done" "$out" "2"
@@ -122,18 +123,40 @@ check_eq "termux compact block max 2 lines" "${#_UI_STATUS_BLOCK[@]}" "2"
 compact_out="$(printf '%s\n' "${_UI_STATUS_BLOCK[@]}" | sed $'s/\033\\[[0-9;]*[mK]//g')"
 check_contains "termux compact block label" "$compact_out" "Установка пакетов"
 check_contains "termux compact block active pct" "$compact_out" "a 25%, b 50%"
+check_contains "termux compact block package label" "$compact_out" "пакеты a 25%, b 50%"
 check_contains "termux compact block speed" "$compact_out" "1.5MiB/s"
 check_contains "termux compact block eta" "$compact_out" "осталось 00:10"
 check_contains "termux compact block total" "$compact_out" "всего скачать 123.45MiB"
 
+# узкий терминал: название шага укорачивается, но этап, счётчик и пакет видны
+UI_COLS=42
+_ui_progress_reset apt "Установка пакетов Termux (15)" 5
+_ui_progress_feed 'Setting up ffmpeg (1.0) ...'
+_UI_STREAM_FRAME=0
+_ui_progress_render "Установка пакетов Termux (15)" 12 2>/dev/null
+narrow_out="$(printf '%s\n' "${_UI_STATUS_BLOCK[@]}" | sed $'s/\033\\[[0-9;]*[mK]//g')"
+narrow_first="${narrow_out%%$'\n'*}"
+check_contains "termux narrow keeps phase" "$narrow_out" "настройка"
+check_contains "termux narrow keeps count" "$narrow_out" "1/5"
+check_contains "termux narrow keeps package" "$narrow_out" "пакет ffmpeg"
+check_eq "termux narrow first line fits" "$(( ${#narrow_first} <= UI_COLS ))" "1"
+UI_COLS=80
+
 # apt/pkg: общее число пакетов берётся из сводки apt, а не из числа missing
 _ui_progress_reset apt "Установка пакетов" 15
+_ui_progress_feed 'Get:1 https://example termux/main aarch64 ffmpeg 8:0.1 [10 MB]'
+check_eq "termux apt fetch active" "$(_ui_progress_active_text)" "ffmpeg"
+_ui_progress_feed 'Get:1 https://example termux/main aarch64 InRelease [3 kB]'
+check_eq "termux apt release keeps active" "$(_ui_progress_active_text)" "ffmpeg"
 _ui_progress_feed '0 upgraded, 2 newly installed, 0 to remove and 0 not upgraded.'
 _ui_progress_feed 'Setting up libfoo (1.0) ...'
 _ui_progress_feed 'Setting up ffmpeg (1.0) ...'
 check_eq "termux apt total from summary" "$(_ui_progress_count)" "2/2"
 check_eq "termux apt phase setup" "$_UI_P_PHASE" "настройка"
 check_eq "termux apt done count" "$_UI_P_DONE" "2"
+_ui_progress_feed 'Processing triggers for termux-tools (1.0) ...'
+check_eq "termux apt triggers phase" "$_UI_P_PHASE" "завершение"
+check_eq "termux apt triggers clear active" "$(_ui_progress_active_text)" ""
 
 # во время обычного шага под заголовком идёт живая строка действия
 _UI_STEP_LIVE=1
