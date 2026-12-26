@@ -136,10 +136,12 @@ _UI_STREAM_FRAME=0
 _ui_progress_render "Установка пакетов Termux (15)" 12 2>/dev/null
 narrow_out="$(printf '%s\n' "${_UI_STATUS_BLOCK[@]}" | sed $'s/\033\\[[0-9;]*[mK]//g')"
 narrow_first="${narrow_out%%$'\n'*}"
+narrow_second="${narrow_out#*$'\n'}"
 check_contains "termux narrow keeps phase" "$narrow_out" "настройка"
 check_contains "termux narrow keeps count" "$narrow_out" "1/5"
 check_contains "termux narrow keeps package" "$narrow_out" "пакет ffmpeg"
-check_eq "termux narrow first line fits" "$(( ${#narrow_first} <= UI_COLS ))" "1"
+check_eq "termux narrow first line fits" "$(( ${#narrow_first} <= UI_COLS - 1 ))" "1"
+check_eq "termux narrow second line fits" "$(( ${#narrow_second} <= UI_COLS - 1 ))" "1"
 UI_COLS=80
 
 # apt/pkg: общее число пакетов берётся из сводки apt, а не из числа missing
@@ -157,6 +159,77 @@ check_eq "termux apt done count" "$_UI_P_DONE" "2"
 _ui_progress_feed 'Processing triggers for termux-tools (1.0) ...'
 check_eq "termux apt triggers phase" "$_UI_P_PHASE" "завершение"
 check_eq "termux apt triggers clear active" "$(_ui_progress_active_text)" ""
+
+# apt/pkg: зеркало, размер загрузки, проценты, скорость и ETA
+_ui_progress_reset apt "Обновление пакетов" 82
+_ui_progress_feed 'Checking availability of current mirror:'
+check_eq "termux apt mirror phase" "$_UI_P_PHASE" "проверка зеркала"
+_ui_progress_feed '82 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.'
+_ui_progress_feed 'Need to get 12.3 MB of archives.'
+check_eq "termux apt total bytes label" "$_UI_P_TOTAL_SIZE" "12.3MB"
+check_eq "termux apt total bytes value" "$_UI_P_TOTAL_BYTES" "12897484"
+SECONDS=100
+_UI_P_DOWNLOAD_START=$((SECONDS - 10))
+_ui_progress_feed 'Get:1 https://example/termux stable/main aarch64 ffmpeg 8:0.1 [2.0 MB]'
+check_eq "termux apt download active" "$(_ui_progress_active_text)" "ffmpeg"
+check_eq "termux apt download pkg size" "${_UI_P_PKG_EXTRA[ffmpeg]:-}" "2.0MB"
+check_eq "termux apt download pct" "$_UI_P_PCT" "16%"
+check_contains "termux apt download speed" "$_UI_P_SPEED" "/s"
+check_eq "termux apt download eta present" "$([[ -n "$_UI_P_ETA" ]] && echo 1 || echo 0)" "1"
+_ui_progress_feed 'Get:2 https://example/termux stable/main aarch64 curl 8.0.1 [2.4 MB]'
+check_eq "termux apt download active next" "$(_ui_progress_active_text)" "curl"
+check_eq "termux apt download count next" "$(_ui_progress_count)" "2/82"
+check_eq "termux apt download pct next" "$_UI_P_PCT" "35%"
+_ui_progress_feed 'Fetched 12.3 MB in 2s (6,150 kB/s)'
+check_eq "termux apt fetched pct" "$_UI_P_PCT" "100%"
+check_eq "termux apt fetched speed" "$_UI_P_SPEED" "6,150kB/s"
+check_eq "termux apt fetched clears eta" "$_UI_P_ETA" ""
+_ui_progress_render "Обновление пакетов" 2 2>/dev/null
+apt_dl_out="$(printf '%s\n' "${_UI_STATUS_BLOCK[@]}" | sed $'s/\033\\[[0-9;]*[mK]//g')"
+check_contains "termux apt render package size" "$apt_dl_out" "пакет curl 2.4MB"
+check_contains "termux apt render total size" "$apt_dl_out" "всего скачать 12.3MB"
+
+# метаданные репозитория подписываются как файл, а не пакет
+_ui_progress_reset apt "Обновление списков" 0
+_ui_progress_feed 'Get:1 https://example/termux stable InRelease [3780 B]'
+check_eq "termux apt metadata kind" "$_UI_P_ACTIVE_KIND" "file"
+check_eq "termux apt metadata active" "$(_ui_progress_active_text)" "InRelease"
+_ui_progress_render "Обновление списков" 0 2>/dev/null
+file_out="$(printf '%s\n' "${_UI_STATUS_BLOCK[@]}" | sed $'s/\033\\[[0-9;]*[mK]//g')"
+check_contains "termux apt metadata file label" "$file_out" "файл InRelease 3780B"
+
+# версии пакетов при распаковке/настройке и процент чтения базы
+_ui_progress_reset apt "Установка" 2
+_ui_progress_feed 'Preparing to unpack .../archives/zlib_1.4_aarch64.deb ...'
+check_eq "termux apt prepare phase" "$_UI_P_PHASE" "распаковка"
+check_eq "termux apt prepare active" "$(_ui_progress_active_text)" "zlib"
+check_eq "termux apt prepare version" "${_UI_P_PKG_EXTRA[zlib]:-}" "1.4"
+_ui_progress_feed 'Unpacking zlib (1.4) over (1.3) ...'
+check_eq "termux apt unpack version" "${_UI_P_PKG_EXTRA[zlib]:-}" "1.4"
+_ui_progress_feed 'Setting up zlib (1.4) ...'
+check_eq "termux apt setup version" "${_UI_P_PKG_EXTRA[zlib]:-}" "1.4"
+check_eq "termux apt setup count" "$(_ui_progress_count)" "1/2"
+_ui_progress_render "Установка" 0 2>/dev/null
+setup_out="$(printf '%s\n' "${_UI_STATUS_BLOCK[@]}" | sed $'s/\033\\[[0-9;]*[mK]//g')"
+check_contains "termux apt render package version" "$setup_out" "пакет zlib 1.4"
+_ui_progress_feed '(Reading database ... 50%'
+check_eq "termux apt database phase" "$_UI_P_PHASE" "база"
+check_eq "termux apt database pct" "$_UI_P_PCT" "50%"
+check_eq "termux apt database clears active" "$(_ui_progress_active_text)" ""
+
+# заголовок шага на узком терминале тоже помещается в ширину и оставляет край
+UI_COLS=28
+_UI_STEP_TITLE="Очень длинное название шага установки"
+UI_STEP_TMP="$WORK/step.err"
+_UI_STATUS_SHOWN=0
+: > "$UI_STEP_TMP"
+_ui_step_draw 2>"$UI_STEP_TMP"
+step_out="$(sed $'s/\033\\[[0-9;]*[mK]//g' "$UI_STEP_TMP" | tr -d '\r')"
+step_first="${step_out%%$'\n'*}"
+check_eq "termux narrow step first line fits" "$(( ${#step_first} <= UI_COLS - 1 ))" "1"
+check_contains "termux narrow step truncates title" "$step_first" "…"
+check_contains "termux narrow step keeps number" "$step_out" "1/1"
+UI_COLS=80
 
 # во время обычного шага под заголовком идёт живая строка действия
 _UI_STEP_LIVE=1
