@@ -228,6 +228,9 @@ _UI_P_PCT=""
 _UI_P_SPEED=""
 _UI_P_ETA=""
 _UI_P_TOTAL_SIZE=""
+_UI_P_NOTE=""
+_UI_P_PROMPT_VISIBLE=0
+_UI_P_MIRROR_TESTS=0
 _UI_P_LAST_EMIT_KEY=""
 _UI_P_APT_DONE=""
 _UI_P_ACTIVE_KIND="package"
@@ -263,6 +266,9 @@ _ui_progress_reset() {
     _UI_P_SPEED=""
     _UI_P_ETA=""
     _UI_P_TOTAL_SIZE=""
+    _UI_P_NOTE=""
+    _UI_P_PROMPT_VISIBLE=0
+    _UI_P_MIRROR_TESTS=0
     _UI_P_LAST_EMIT_KEY=""
     _UI_P_APT_DONE=""
     _UI_P_ACTIVE_KIND="package"
@@ -300,6 +306,16 @@ _ui_progress_set_phase() {
     _UI_P_PKG_SPEED=()
     _UI_P_PKG_ETA=()
     _UI_P_PKG_EXTRA=()
+    _UI_P_NOTE=""
+}
+
+_ui_progress_note() {
+    local note="$1"
+    note="$(_ui_strip_ansi "$note")"
+    note="${note%$'\r'}"
+    note="${note#"${note%%[![:space:]]*}"}"
+    note="${note%"${note##*[![:space:]]}"}"
+    _UI_P_NOTE="$note"
 }
 
 _ui_progress_active_add() {
@@ -372,7 +388,11 @@ _ui_progress_detail() {
         parts+=("$_UI_P_DONE")
     fi
     active="$(_ui_progress_active_labeled)"
-    [[ -n "$active" ]] && parts+=("$active")
+    if [[ -n "$active" ]]; then
+        parts+=("$active")
+    elif [[ -n "$_UI_P_NOTE" ]]; then
+        parts+=("$_UI_P_NOTE")
+    fi
     [[ -n "$_UI_P_PCT" ]] && parts+=("$_UI_P_PCT")
     [[ -n "$_UI_P_SPEED" ]] && parts+=("$_UI_P_SPEED")
     [[ -n "$_UI_P_ETA" ]] && parts+=("ETA $_UI_P_ETA")
@@ -416,21 +436,52 @@ _ui_progress_feed_pacman() {
     if [[ "$line" =~ ^::[[:space:]]+([^:]+)\.\.\. ]]; then
         title="${BASH_REMATCH[1]}"
         case "$title" in
-            "Synchronizing package databases"*) _ui_progress_set_phase "синхронизация баз" ;;
-            "Starting full system upgrade"*) _ui_progress_set_phase "обновление системы" ;;
-            "Retrieving packages"*) _ui_progress_set_phase "загрузка"; _UI_P_DONE=0 ;;
-            "Processing package changes"*) _ui_progress_set_phase "установка"; _UI_P_DONE=0 ;;
+            "Synchronizing package databases"*)
+                _ui_progress_set_phase "синхронизация баз"
+                _ui_progress_note "обновление баз пакетов"
+                ;;
+            "Starting full system upgrade"*)
+                _ui_progress_set_phase "обновление системы"
+                _ui_progress_note "расчёт обновления системы"
+                ;;
+            "Retrieving packages"*)
+                _ui_progress_set_phase "загрузка"
+                _ui_progress_note "загрузка пакетов"
+                _UI_P_DONE=0
+                ;;
+            "Processing package changes"*)
+                _ui_progress_set_phase "установка"
+                _ui_progress_note "распаковка и установка"
+                _UI_P_DONE=0
+                _UI_P_TOTAL_SIZE=""
+                ;;
             "Running post-transaction hooks"*)
                 _ui_progress_set_phase "завершение"
+                _ui_progress_note "обработка триггеров"
                 (( _UI_P_TOTAL > 0 )) && _UI_P_DONE=$_UI_P_TOTAL
                 ;;
-            Checking*|"Loading package files"*) _ui_progress_set_phase "проверка" ;;
+            Checking*|"Loading package files"*)
+                _ui_progress_set_phase "проверка"
+                _ui_progress_note "проверка пакетов"
+                ;;
         esac
+        return 0
+    fi
+
+    if [[ "$line" =~ ^resolving[[:space:]]+dependencies ]]; then
+        _ui_progress_set_phase "зависимости"
+        _ui_progress_note "разрешение зависимостей"
+        return 0
+    fi
+    if [[ "$line" =~ ^looking[[:space:]]+for[[:space:]]+conflicting ]]; then
+        _ui_progress_set_phase "проверка"
+        _ui_progress_note "поиск конфликтов пакетов"
         return 0
     fi
 
     if [[ "$line" =~ ^Packages[[:space:]]+\(([0-9]+)\) ]]; then
         _UI_P_TOTAL=$((10#${BASH_REMATCH[1]}))
+        _ui_progress_note "пакетов к обработке: $_UI_P_TOTAL"
         return 0
     fi
 
@@ -548,6 +599,7 @@ _ui_progress_apt_begin_install() {
         _UI_P_APT_INSTALL_STARTED=1
         _UI_P_DONE=0
         _UI_P_APT_DONE=""
+        _UI_P_TOTAL_SIZE=""
     fi
 }
 
@@ -584,15 +636,47 @@ _ui_is_arch() {
 _ui_progress_feed_apt() {
     local line="$1" pkg ver size clean up newly removed maybe
     local -a toks=()
+    line="${line%$'\r'}"
+
     if [[ "$line" =~ ^Checking\ availability\ of\ current\ mirror ]]; then
         _ui_progress_set_phase "проверка зеркала"
+        _ui_progress_note "проверка доступности зеркала"
+        return 0
+    fi
+    if [[ "$line" =~ ^Testing\ the\ available\ mirrors ]]; then
+        _ui_progress_set_phase "проверка зеркала"
+        _UI_P_MIRROR_TESTS=0
+        _ui_progress_note "подбор доступного зеркала"
+        return 0
+    fi
+    if [[ "$line" =~ ^\[\*\][[:space:]].*:[[:space:]]*(ok|bad)[[:space:]]*$ ]]; then
+        _ui_progress_set_phase "проверка зеркала"
+        _UI_P_MIRROR_TESTS=$((_UI_P_MIRROR_TESTS + 1))
+        if [[ "${BASH_REMATCH[1]}" == "ok" ]]; then
+            _ui_progress_note "проверено зеркал: ${_UI_P_MIRROR_TESTS}"
+        else
+            _ui_progress_note "проверено зеркал: ${_UI_P_MIRROR_TESTS} (есть недоступные)"
+        fi
+        return 0
+    fi
+    if [[ "$line" =~ ^Picking\ mirror: ]]; then
+        _ui_progress_set_phase "выбор зеркала"
+        _ui_progress_note "зеркало выбрано"
+        return 0
+    fi
+    if [[ "$line" =~ ^Waiting\ for\ cache\ lock ]]; then
+        _ui_progress_set_phase "ожидание"
+        _ui_progress_note "ожидание блокировки кэша apt"
         return 0
     fi
     if [[ "$line" =~ ^(Hit|Ign): ]]; then
-        _ui_progress_set_phase "загрузка"
+        _ui_progress_set_phase "обновление списков"
+        _ui_progress_note "проверка списков пакетов"
         return 0
     fi
     if [[ "$line" =~ ^Need\ to\ get[[:space:]]+([0-9.,]+[[:space:]]*[KkMmGgTtPp]?i?[bB])(/[0-9.,]+[[:space:]]*[KkMmGgTtPp]?i?[bB])?[[:space:]]+of[[:space:]]+archives ]]; then
+        _ui_progress_set_phase "загрузка"
+        _ui_progress_note "загрузка архивов"
         size="${BASH_REMATCH[1]}"
         [[ -n "${BASH_REMATCH[2]:-}" ]] && size="${BASH_REMATCH[2]#/}"
         size="${size//[[:space:]]/}"
@@ -607,7 +691,6 @@ _ui_progress_feed_apt() {
         return 0
     fi
     if [[ "$line" =~ ^Get: ]]; then
-        _ui_progress_set_phase "загрузка"
         size=""
         if [[ "$line" =~ \[([0-9.,]+[[:space:]]*[KkMmGgTtPp]?i?[bB])\] ]]; then
             size="${BASH_REMATCH[1]//[[:space:]]/}"
@@ -630,6 +713,8 @@ _ui_progress_feed_apt() {
         fi
         pkg="${pkg%%:*}"
         if [[ -n "$pkg" && "$ver" =~ ^[0-9] && "$pkg" =~ ^[A-Za-z0-9][A-Za-z0-9+._-]*$ ]]; then
+            _ui_progress_set_phase "загрузка"
+            _ui_progress_note "загрузка архивов"
             (( _UI_P_DOWNLOAD_START < 0 )) && _UI_P_DOWNLOAD_START=$SECONDS
             _UI_P_ACTIVE_KIND="package"
             _ui_progress_active_replace "$pkg"
@@ -648,21 +733,42 @@ _ui_progress_feed_apt() {
             fi
             _ui_progress_apt_download_metrics
         elif [[ -n "$ver" ]] && { (( ${#_UI_P_ACTIVE[@]} == 0 )) || [[ "$_UI_P_ACTIVE_KIND" == "file" ]]; }; then
+            _ui_progress_set_phase "обновление списков"
+            _ui_progress_note "загрузка списков"
             _UI_P_ACTIVE_KIND="file"
             _ui_progress_active_replace "$ver"
             _UI_P_PKG_EXTRA["$ver"]="$size"
-            if (( ! _UI_P_APT_INSTALL_STARTED )); then
-                _UI_P_DONE=$((_UI_P_DONE + 1))
-            fi
         fi
         return 0
     fi
-    if [[ "$line" =~ ^(Reading\ package\ lists|Building\ dependency\ tree|Reading\ state\ information) ]]; then
+    if [[ "$line" =~ ^Reading\ package\ lists ]]; then
+        _ui_progress_set_phase "чтение списков"
+        _ui_progress_note "чтение списков пакетов"
+        return 0
+    fi
+    if [[ "$line" =~ ^Building\ dependency\ tree ]]; then
+        _ui_progress_set_phase "зависимости"
+        _ui_progress_note "построение дерева зависимостей"
+        return 0
+    fi
+    if [[ "$line" =~ ^Reading\ state\ information ]]; then
+        _ui_progress_set_phase "состояние"
+        _ui_progress_note "чтение состояния пакетов"
+        return 0
+    fi
+    if [[ "$line" =~ ^Calculating\ upgrade ]]; then
+        _ui_progress_set_phase "расчёт"
+        _ui_progress_note "расчёт обновления"
+        return 0
+    fi
+    if [[ "$line" =~ ^The\ following\ packages\ will\ be ]]; then
         _ui_progress_set_phase "подготовка"
+        _ui_progress_note "формирование списка пакетов"
         return 0
     fi
     if [[ "$line" =~ ^\(Reading\ database ]]; then
         _ui_progress_set_phase "база"
+        _ui_progress_note "чтение базы пакетов"
         if [[ "$line" =~ ([0-9]+)% ]]; then
             _UI_P_PCT="${BASH_REMATCH[1]}%"
         fi
@@ -682,11 +788,22 @@ _ui_progress_feed_apt() {
         _UI_P_DOWNLOAD_START=-1
         _UI_P_TOTAL_BYTES=0
         _UI_P_TOTAL_SIZE=""
+        _ui_progress_set_phase "подготовка"
+        _ui_progress_note "пакетов к обработке: $_UI_P_TOTAL"
+        return 0
+    fi
+    if [[ "$line" =~ ^Selecting\ previously\ unselected\ package\ ([^.[:space:]]+) ]]; then
+        _ui_progress_apt_begin_install
+        _ui_progress_set_phase "подготовка"
+        _ui_progress_note "подготовка пакета"
+        _UI_P_ACTIVE_KIND="package"
+        _ui_progress_active_replace "${BASH_REMATCH[1]}"
         return 0
     fi
     if [[ "$line" =~ ^Preparing\ to\ unpack ]]; then
         _ui_progress_apt_begin_install
         _ui_progress_set_phase "распаковка"
+        _ui_progress_note ""
         _UI_P_ACTIVE_KIND="package"
         if [[ "$line" =~ /([^/[:space:]_]+)_([^/[:space:]]+)_[^/[:space:]]+\.deb ]]; then
             pkg="${BASH_REMATCH[1]}"; ver="${BASH_REMATCH[2]}"
@@ -703,6 +820,7 @@ _ui_progress_feed_apt() {
     if [[ "$line" =~ ^Unpacking[[:space:]]+([^[:space:]]+) ]]; then
         _ui_progress_apt_begin_install
         _ui_progress_set_phase "распаковка"
+        _ui_progress_note ""
         _UI_P_ACTIVE_KIND="package"
         pkg="${BASH_REMATCH[1]}"; pkg="${pkg%%:*}"
         ver=""
@@ -716,6 +834,7 @@ _ui_progress_feed_apt() {
     if [[ "$line" =~ ^Setting\ up[[:space:]]+([^[:space:]]+) ]]; then
         _ui_progress_apt_begin_install
         _ui_progress_set_phase "настройка"
+        _ui_progress_note ""
         _UI_P_ACTIVE_KIND="package"
         pkg="${BASH_REMATCH[1]}"; pkg="${pkg%%:*}"
         ver=""
@@ -735,12 +854,14 @@ _ui_progress_feed_apt() {
     fi
     if [[ "$line" =~ ^Processing\ triggers ]]; then
         _ui_progress_set_phase "завершение"
+        _ui_progress_note "обработка триггеров"
         _ui_progress_active_replace ""
         (( _UI_P_TOTAL > 0 )) && _UI_P_DONE=$_UI_P_TOTAL
         return 0
     fi
     if [[ "$line" =~ ^Fetched[[:space:]]+([0-9.,]+[[:space:]]*[KkMmGgTtPp]?i?[bB])[[:space:]]+in[[:space:]] ]]; then
         _ui_progress_set_phase "загрузка"
+        _ui_progress_note "архивы загружены"
         _UI_P_ACTIVE_KIND="package"
         size="${BASH_REMATCH[1]//[[:space:]]/}"
         local fetched_bytes
@@ -756,11 +877,19 @@ _ui_progress_feed_apt() {
         fi
         return 0
     fi
+    if [[ "$line" =~ ^(E|W|N):[[:space:]] ]]; then
+        _ui_progress_note "$line"
+        return 0
+    fi
     if [[ "$line" == *%* ]]; then
         if [[ "$line" =~ ([0-9]+)% ]]; then
             _ui_progress_parse_pct "${BASH_REMATCH[1]}%"
             _ui_progress_parse_metrics "$line"
         fi
+        return 0
+    fi
+    if [[ -n "$line" && ! "$line" =~ ^[[:space:]] ]]; then
+        _ui_progress_note "$line"
     fi
 }
 
@@ -826,9 +955,19 @@ _ui_progress_feed_generic() {
 
 _ui_progress_feed() {
     local line="$1"
+    line="$(_ui_strip_ansi "$line")"
+    line="${line%$'\r'}"
     case "$_UI_P_ENGINE" in
         pacman) _ui_progress_feed_pacman "$line" ;;
-        apt|pkg) _ui_progress_feed_apt "$line" ;;
+        apt|pkg)
+            # Termux pkg может работать поверх apt или pacman: переключаемся по выводу.
+            if [[ "$line" =~ ^::[[:space:]] || "$line" =~ ^Packages[[:space:]]+\( || "$line" =~ ^Total[[:space:]]+Download[[:space:]]+Size: || "$line" =~ ^Total[[:space:]]+Installed[[:space:]]+Size: || "$line" =~ ^\([[:space:]]*[0-9]+/[[:space:]]*[0-9]+\)[[:space:]] || "$line" =~ ^resolving[[:space:]]+dependencies || "$line" =~ ^looking[[:space:]]+for[[:space:]]+conflicting ]]; then
+                _UI_P_ENGINE="pacman"
+                _ui_progress_feed_pacman "$line"
+            else
+                _ui_progress_feed_apt "$line"
+            fi
+            ;;
         git) _ui_progress_feed_git "$line" ;;
         *) _ui_progress_feed_generic "$line" ;;
     esac
@@ -941,22 +1080,23 @@ _ui_progress_active_live() {
 _ui_progress_render() {
     local label="$1" elapsed="${2:-0}" frame phase count line out="" active_live="" have_pkg_pct=0 active
     local plain_label suffix suffix_plain max_label active_one="пакет" active_many="пакеты"
+    local detail="" sep=" ${C_GREY}${UI_SEP}${C_RESET} "
     local -a parts=()
     (( UI_LIVE_TTY )) || return 0
     _ui_refresh_cols
     _UI_STATUS_BLOCK=()
 
     frame="${UI_FRAMES[_UI_STREAM_FRAME]}"
-    phase="$_UI_P_PHASE"
+    phase="${_UI_P_PHASE:-выполняется}"
     count="$(_ui_progress_count)"
     suffix=""
     suffix_plain=""
     if [[ -n "$phase" ]]; then
-        suffix+=" ${C_DIM}—${C_RESET} $phase"
+        suffix+=" ${C_GREY}—${C_RESET} $phase"
         suffix_plain+=" — $phase"
     fi
     if [[ -n "$count" ]]; then
-        suffix+=" ${C_DIM}${UI_SEP}${C_RESET} $count"
+        suffix+=" ${C_GREY}${UI_SEP}${C_RESET} $count"
         suffix_plain+=" ${UI_SEP} $count"
     fi
     # Длинное название этапа укорачиваем, чтобы этап и счётчик всегда оставались видны.
@@ -976,30 +1116,33 @@ _ui_progress_render() {
     for active in "${_UI_P_ACTIVE[@]}"; do
         [[ -n "${_UI_P_PKG_PCT[$active]:-}" ]] && have_pkg_pct=1
     done
-    if [[ -n "$_UI_P_PCT" ]] && (( ! have_pkg_pct )); then parts+=("$_UI_P_PCT"); fi
-    if [[ -n "$_UI_P_SPEED" ]]; then parts+=("$_UI_P_SPEED"); fi
-    if [[ -n "$_UI_P_ETA" ]]; then parts+=("${C_DIM}осталось${C_RESET} $_UI_P_ETA"); fi
-    if [[ -n "$_UI_P_TOTAL_SIZE" ]]; then parts+=("${C_DIM}всего скачать${C_RESET} $_UI_P_TOTAL_SIZE"); fi
-    if ((${#parts[@]} == 0)); then
-        parts+=("${C_DIM}прошло ${elapsed}s${C_RESET}")
-    fi
-    for line in "${parts[@]}"; do out+="${out:+ ${UI_SEP} }$line"; done
-
     active_live="$(_ui_progress_active_live)"
     if [[ -n "$active_live" ]]; then
         if [[ "${_UI_P_ACTIVE_KIND:-package}" == "file" ]]; then
             active_one="файл"; active_many="файлы"
         fi
         if (( ${#_UI_P_ACTIVE[@]} == 1 )); then
-            active_live="${active_one} ${active_live}"
+            detail="${C_GREY}${active_one}${C_RESET} ${active_live}"
         else
-            active_live="${active_many} ${active_live}"
+            detail="${C_GREY}${active_many}${C_RESET} ${active_live}"
         fi
-        out="${active_live}${out:+ ${UI_SEP} }$(_ui_strip_ansi "$out")"
-    else
-        out="$(_ui_strip_ansi "$out")"
+    elif [[ -n "$_UI_P_NOTE" ]]; then
+        parts+=("$_UI_P_NOTE")
     fi
-    _UI_STATUS_BLOCK+=("    ${C_DIM}${out}${C_RESET}")
+    if [[ -n "$_UI_P_PCT" ]] && (( ! have_pkg_pct )); then parts+=("$_UI_P_PCT"); fi
+    # «прошло» ставим сразу после пакета/процента: на узком терминале оно
+    # не должно отваливаться при обрезке хвоста строки.
+    if (( elapsed > 0 )); then parts+=("${C_GREY}прошло${C_RESET} ${elapsed}s"); fi
+    if [[ -n "$_UI_P_SPEED" ]]; then parts+=("$_UI_P_SPEED"); fi
+    if [[ -n "$_UI_P_ETA" ]]; then parts+=("${C_GREY}осталось${C_RESET} $_UI_P_ETA"); fi
+    if [[ -n "$_UI_P_TOTAL_SIZE" ]]; then parts+=("${C_GREY}всего скачать${C_RESET} $_UI_P_TOTAL_SIZE"); fi
+    for line in "${parts[@]}"; do
+        detail+="${detail:+$sep}$line"
+    done
+    if [[ -z "$detail" ]]; then
+        detail="${C_GREY}прошло${C_RESET} ${elapsed}s"
+    fi
+    _UI_STATUS_BLOCK+=("    ${detail}")
 
     local sig="${_UI_STATUS_BLOCK[*]}|cols=${UI_COLS}"
     if (( _UI_STATUS_SHOWN )) && [[ "$sig" == "$_UI_LAST_RENDER_SIG" ]]; then
@@ -1029,12 +1172,48 @@ _ui_progress_plain_emit() {
     log "  ${C_GREY}${UI_INFO}${C_RESET} ${label}${detail:+ ${UI_SEP} ${detail}}"
 }
 
-_ui_stream_process_line() {
-    local label="$1" tmp="$2" line="${3%$'\r'}"
+_ui_stream_record_line() {
+    local line="$1" tmp="${2:-}"
     if [[ -n "${LOG_FILE:-}" && "$LOG_FILE" != "/dev/null" ]]; then
         printf '%s\n' "$line" >> "$LOG_FILE" 2>/dev/null || true
     fi
     [[ -n "$tmp" ]] && printf '%s\n' "$line" >> "$tmp" 2>/dev/null || true
+}
+
+_ui_stream_line_is_prompt() {
+    local line="$1"
+    case "$line" in
+        *"[Y/n]"*|*"[y/N]"*|*"(Y/I/N/O/D/Z)"*|*"[default="*|*"(y/n)"*|*"(Y/n)"*|*"(y/N)"*)
+            return 0 ;;
+        "Configuration file "*|"   ==> "*|" ==> "*|"*** "*|"   What would you like"*|"    Y or I"*|"    N or O"*|"      D"*|"      Z"*|" The default action"*)
+            return 0 ;;
+        *"Do you want to continue"*|*"Proceed anyway"*|*"Are you sure"*|*"Press Enter"*|*"Enter password"*|*"Password:"*|*"passphrase"*)
+            return 0 ;;
+    esac
+    return 1
+}
+
+_ui_stream_emit_raw() {
+    local line="$1" partial="${2:-0}"
+    (( UI_LIVE_TTY )) || return 0
+    _ui_status_clear
+    printf '%s' "$line" >&2
+    if (( ! partial )); then printf '\n' >&2; fi
+    _UI_P_PROMPT_VISIBLE=1
+}
+
+_ui_stream_process_line() {
+    local label="$1" tmp="$2" line="${3%$'\r'}"
+    _ui_stream_record_line "$line" "$tmp"
+    if _ui_stream_line_is_prompt "$line"; then
+        _ui_stream_emit_raw "$line" 0
+        return 0
+    fi
+    if (( _UI_P_PROMPT_VISIBLE )); then
+        _UI_P_PROMPT_VISIBLE=0
+        # Пустая строка после ответа на приглашение — не повод мигать старым статусом.
+        [[ -z "$line" ]] && return 0
+    fi
     _ui_progress_feed "$line"
     if (( UI_LIVE_TTY )); then
         _ui_progress_render "$label" "$((SECONDS - _UI_STREAM_START))"
@@ -1043,31 +1222,56 @@ _ui_stream_process_line() {
     fi
 }
 
+_UI_STREAM_PENDING=""
+
+_ui_stream_consume_chunk() {
+    local label="$1" tmp="$2" chunk="$3" rest line
+    _UI_STREAM_PENDING+="$chunk"
+    rest="${_UI_STREAM_PENDING//$'\r'/$'\n'}"
+    while [[ "$rest" == *$'\n'* ]]; do
+        line="${rest%%$'\n'*}"
+        rest="${rest#*$'\n'}"
+        _ui_stream_process_line "$label" "$tmp" "$line"
+    done
+    _UI_STREAM_PENDING="$rest"
+}
+
 ui__stream_filter() {
     local engine="${1:-generic}" label="${2:-}" tmp="${3:-}" hint="${4:-0}"
-    local line="" rc=0 idle_tick=0
+    local chunk="" rc=0 idle_tick=0
     _ui_progress_reset "$engine" "$label" "$hint"
     _UI_STREAM_FRAME=0
     _UI_STREAM_START=$SECONDS
     _ui_status_clear
+    _UI_STREAM_PENDING=""
     while :; do
-        line=""
-        if IFS= read -r -t 0.2 line; then
+        chunk=""
+        if IFS= read -r -d $'\n' -t 0.2 chunk; then
             idle_tick=0
-            _ui_stream_process_line "$label" "$tmp" "$line"
+            _ui_stream_consume_chunk "$label" "$tmp" "$chunk"$'\n'
         else
             rc=$?
+            _ui_stream_consume_chunk "$label" "$tmp" "$chunk"
             if (( rc > 128 )); then
+                # Команда может ждать ответа на приглашение без перевода строки.
+                if [[ -n "$_UI_STREAM_PENDING" ]] && _ui_stream_line_is_prompt "$_UI_STREAM_PENDING"; then
+                    _ui_stream_record_line "$_UI_STREAM_PENDING" "$tmp"
+                    _ui_stream_emit_raw "$_UI_STREAM_PENDING" 1
+                    _UI_STREAM_PENDING=""
+                fi
                 idle_tick=$((idle_tick + 1))
                 # Спиннер и «прошло» обновляем раз в секунду, а не 5 раз в секунду:
                 # иначе при длинной установке терминал засыпает перерисовками.
-                if (( UI_LIVE_TTY && idle_tick % 5 == 0 )); then
+                if (( UI_LIVE_TTY && _UI_P_PROMPT_VISIBLE == 0 && idle_tick % 5 == 0 )); then
                     _UI_STREAM_FRAME=$(( (_UI_STREAM_FRAME + 1) % ${#UI_FRAMES[@]} ))
                     _ui_progress_render "$label" "$((SECONDS - _UI_STREAM_START))"
                 fi
                 continue
             fi
-            [[ -n "$line" ]] && _ui_stream_process_line "$label" "$tmp" "$line"
+            if [[ -n "$_UI_STREAM_PENDING" ]]; then
+                _ui_stream_process_line "$label" "$tmp" "$_UI_STREAM_PENDING"
+                _UI_STREAM_PENDING=""
+            fi
             break
         fi
     done
@@ -1081,7 +1285,13 @@ _ui_detect_engine() {
         base="${arg##*/}"
         case "$base" in
             pacman|yay|paru|pacman-key) printf 'pacman'; return 0 ;;
-            pkg|apt|apt-get|dpkg|aptitude) printf 'apt'; return 0 ;;
+            pkg)
+                case "${TERMUX_APP_PACKAGE_MANAGER:-${TERMUX_MAIN_PACKAGE_FORMAT:-}}" in
+                    pacman) printf 'pacman' ;;
+                    *) printf 'apt' ;;
+                esac
+                return 0 ;;
+            apt|apt-get|dpkg|aptitude) printf 'apt'; return 0 ;;
             git) printf 'git'; return 0 ;;
             curl|wget) printf 'download'; return 0 ;;
         esac
@@ -1096,7 +1306,8 @@ ui_stream_run() {
     local engine="$1" label="$2" tmp="$3" hint="${4:-0}" rc=0
     shift 4
     set +e
-    "$@" 2>&1 | tr '\r' '\n' | ui__stream_filter "$engine" "$label" "$tmp" "$hint"
+    # Без внешнего tr: он буферизует вывод в pipe и скрывает прогресс до заполнения буфера.
+    "$@" 2>&1 | ui__stream_filter "$engine" "$label" "$tmp" "$hint"
     rc=${PIPESTATUS[0]}
     set -e
     _UI_STATUS_SHOWN=0

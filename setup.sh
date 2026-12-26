@@ -221,16 +221,21 @@ install_packages() {
 
     command -v pkg >/dev/null 2>&1 || { step_fail "pkg не найден (запустите в Termux)"; return 0; }
 
-    if ! run_quiet "Обновление списков пакетов" pkg update -y; then
+    local -a pkg_yes=(-y)
+    case "${TERMUX_APP_PACKAGE_MANAGER:-${TERMUX_MAIN_PACKAGE_FORMAT:-}}" in
+        pacman) pkg_yes=(--noconfirm) ;;
+    esac
+
+    if ! run_quiet "Обновление списков пакетов" pkg update "${pkg_yes[@]}"; then
         step_fail "pkg update завершился с ошибкой"
         return 0
     fi
-    if ! run_quiet "Обновление установленных пакетов" pkg upgrade -y; then
+    if ! run_quiet "Обновление установленных пакетов" pkg upgrade "${pkg_yes[@]}"; then
         step_fail "pkg upgrade завершился с ошибкой"
         return 0
     fi
     UI_STREAM_TOTAL_HINT="${#missing[@]}"
-    if ! run_quiet "Установка пакетов Termux (${#missing[@]})" pkg install -y "${missing[@]}"; then
+    if ! run_quiet "Установка пакетов Termux (${#missing[@]})" pkg install "${pkg_yes[@]}" "${missing[@]}"; then
         unset UI_STREAM_TOTAL_HINT || true
         step_fail "не удалось установить часть пакетов"
         return 0

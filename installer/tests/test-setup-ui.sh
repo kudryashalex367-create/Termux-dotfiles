@@ -140,6 +140,7 @@ narrow_second="${narrow_out#*$'\n'}"
 check_contains "termux narrow keeps phase" "$narrow_out" "настройка"
 check_contains "termux narrow keeps count" "$narrow_out" "1/5"
 check_contains "termux narrow keeps package" "$narrow_out" "пакет ffmpeg"
+check_contains "termux narrow keeps elapsed" "$narrow_out" "прошло 12s"
 check_eq "termux narrow first line fits" "$(( ${#narrow_first} <= UI_COLS - 1 ))" "1"
 check_eq "termux narrow second line fits" "$(( ${#narrow_second} <= UI_COLS - 1 ))" "1"
 UI_COLS=80
@@ -217,6 +218,56 @@ check_eq "termux apt database phase" "$_UI_P_PHASE" "база"
 check_eq "termux apt database pct" "$_UI_P_PCT" "50%"
 check_eq "termux apt database clears active" "$(_ui_progress_active_text)" ""
 
+# apt/pkg: зеркала Termux, заметка о текущем действии и не приглушённая строка деталей
+saved_dim="$C_DIM"; saved_grey="$C_GREY"; saved_reset="$C_RESET"
+C_DIM=$'\033[2m'; C_GREY=$'\033[38;5;243m'; C_RESET=$'\033[0m'
+_ui_progress_reset apt "Обновление установленных пакетов" 0
+_ui_progress_feed 'Testing the available mirrors:'
+check_eq "termux apt mirror testing phase" "$_UI_P_PHASE" "проверка зеркала"
+check_contains "termux apt mirror testing note" "$_UI_P_NOTE" "подбор"
+check_not_contains "termux apt mirror testing not a package" "$_UI_P_NOTE" "пакет"
+_ui_progress_feed '[*] (1) https://mirror.example/apt/termux-main: ok'
+check_eq "termux apt mirror tested note" "$_UI_P_NOTE" "проверено зеркал: 1"
+_ui_progress_render "Обновление установленных пакетов" 3 2>/dev/null
+mirror_out="$(printf '%s\n' "${_UI_STATUS_BLOCK[@]}" | sed $'s/\033\\[[0-9;]*[mK]//g')"
+check_contains "termux apt mirror render phase" "$mirror_out" "проверка зеркала"
+check_contains "termux apt mirror render note" "$mirror_out" "проверено зеркал: 1"
+check_not_contains "termux apt detail not dim" "${_UI_STATUS_BLOCK[1]}" $'\033[2m'
+check_eq "termux apt detail starts at left" "${_UI_STATUS_BLOCK[1]:0:4}" "    "
+check_contains "termux apt detail shows elapsed" "$mirror_out" "прошло 3s"
+_ui_progress_feed 'Picking mirror: (1) https://mirror.example/apt/termux-main'
+check_eq "termux apt picking mirror phase" "$_UI_P_PHASE" "выбор зеркала"
+check_eq "termux apt picking mirror note" "$_UI_P_NOTE" "зеркало выбрано"
+_ui_progress_feed 'Do you want to continue? [Y/n] '
+check_eq "termux apt prompt line does not clear phase" "$_UI_P_PHASE" "выбор зеркала"
+C_DIM="$saved_dim"; C_GREY="$saved_grey"; C_RESET="$saved_reset"
+
+# Termux pkg поверх pacman: определяем backend и переключаемся по выводу
+check_eq "termux pkg detects pacman backend" \
+    "$(TERMUX_APP_PACKAGE_MANAGER=pacman _ui_detect_engine pkg upgrade -y)" "pacman"
+check_eq "termux pkg defaults to apt backend" \
+    "$(TERMUX_APP_PACKAGE_MANAGER= TERMUX_MAIN_PACKAGE_FORMAT= _ui_detect_engine pkg upgrade -y)" "apt"
+_ui_progress_reset apt "Обновление установленных пакетов" 0
+_ui_progress_feed ':: Synchronizing package databases...'
+check_eq "termux pkg switches to pacman" "$_UI_P_ENGINE" "pacman"
+check_eq "termux pkg pacman sync phase" "$_UI_P_PHASE" "синхронизация баз"
+_ui_progress_feed ':: Starting full system upgrade...'
+check_eq "termux pkg pacman upgrade phase" "$_UI_P_PHASE" "обновление системы"
+_ui_progress_feed 'Packages (82) foo bar'
+check_eq "termux pkg pacman total" "$_UI_P_TOTAL" "82"
+_ui_progress_feed 'Total Download Size: 12.00 MiB'
+check_eq "termux pkg pacman total size" "$_UI_P_TOTAL_SIZE" "12.00MiB"
+_ui_progress_feed '( 1/82) downloading foo-1.0-1-aarch64'
+check_eq "termux pkg pacman active" "$(_ui_progress_active_text)" "foo"
+check_eq "termux pkg pacman count" "$(_ui_progress_count)" "0/82"
+_ui_progress_feed ':: Retrieving packages...'
+check_eq "termux pkg pacman download phase" "$_UI_P_PHASE" "загрузка"
+_ui_progress_render "Обновление установленных пакетов" 4 2>/dev/null
+pacman_out="$(printf '%s\n' "${_UI_STATUS_BLOCK[@]}" | sed $'s/\033\\[[0-9;]*[mK]//g')"
+check_contains "termux pkg pacman render phase" "$pacman_out" "загрузка"
+check_contains "termux pkg pacman render count" "$pacman_out" "0/82"
+check_contains "termux pkg pacman render total" "$pacman_out" "всего скачать 12.00MiB"
+
 # заголовок шага на узком терминале тоже помещается в ширину и оставляет край
 UI_COLS=28
 _UI_STEP_TITLE="Очень длинное название шага установки"
@@ -266,6 +317,39 @@ LOG_FILE="$saved_log"
 UI_LIVE_TTY=0
 UI_TTY=0
 NO_TUI=1
+
+# потоковый фильтр: склеивает части строки и показывает скрытые приглашения
+mirror_partial_err="$WORK/mirror-partial.err"
+: > "$mirror_partial_err"
+saved_log="$LOG_FILE"
+LOG_FILE=/dev/null
+UI_LIVE_TTY=1
+UI_TTY=1
+UI_UTF8=1
+UI_COLS=80
+{
+    printf 'Testing the available mirrors:\n[*] https://mirror.example/apt/termux-main: '
+    sleep 0.3
+    printf 'ok\n'
+} | ui__stream_filter apt "Обновление установленных пакетов" "$WORK/mirror-partial.raw" 0 2> "$mirror_partial_err"
+mirror_partial_out="$(sed $'s/\033\\[[0-9;?]*[a-zA-Z]//g' "$mirror_partial_err" | tr -d '\r')"
+check_contains "termux stream accumulates partial mirror line" "$mirror_partial_out" "проверено зеркал: 1"
+check_contains "termux stream partial mirror phase" "$mirror_partial_out" "проверка зеркала"
+
+prompt_err="$WORK/prompt.err"
+: > "$prompt_err"
+{
+    printf "Configuration file '/data/x':\n ==> Modified (by you or by a script) since installation.\n*** x (Y/I/N/O/D/Z) [default=N] ? "
+    sleep 0.35
+    printf '\nPreparing to unpack .../archives/zlib_1.4_aarch64.deb ...\n'
+} | ui__stream_filter apt "Обновление установленных пакетов" "$WORK/prompt.raw" 0 2> "$prompt_err"
+prompt_out="$(sed $'s/\033\\[[0-9;?]*[a-zA-Z]//g' "$prompt_err" | tr -d '\r')"
+check_contains "termux hidden prompt configuration shown" "$prompt_out" "Configuration file '/data/x':"
+check_contains "termux hidden prompt choices shown" "$prompt_out" "(Y/I/N/O/D/Z)"
+check_contains "termux hidden prompt question shown" "$prompt_out" "[default=N] ?"
+check_contains "termux stream resumes after prompt" "$prompt_out" "распаковка"
+check_contains "termux prompt logged" "$(cat "$WORK/prompt.raw")" "Configuration file '/data/x':"
+LOG_FILE="$saved_log"
 
 # dry-run не запускает команду
 DRY_RUN=1
