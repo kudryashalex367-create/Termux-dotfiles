@@ -70,6 +70,40 @@ DRY_RUN=0
 [[ -n "$old_xdg_set" ]] && XDG_CACHE_HOME="$old_xdg" || unset XDG_CACHE_HOME
 [[ -n "$old_dotlog_set" ]] && DOTFILES_SETUP_LOG="$old_dotlog" || unset DOTFILES_SETUP_LOG
 
+# ── hushlogin: по умолчанию создаётся пустой файл ──────────────────────────
+saved_home="$HOME"
+saved_live="$UI_LIVE_TTY"
+saved_tty="$UI_TTY"
+saved_verbose="$VERBOSE"
+UI_LIVE_TTY=0
+UI_TTY=0
+NO_TUI=1
+VERBOSE=0
+LOG_FILE=/dev/null
+TOTAL_STEPS=1
+
+HOME="$WORK/hush-home"
+mkdir -p "$HOME"
+ensure_hushlogin >/dev/null 2>&1
+check_eq "termux hushlogin created" "$([[ -f "$HOME/.hushlogin" ]] && echo 1 || echo 0)" "1"
+check_eq "termux hushlogin empty" "$(wc -c < "$HOME/.hushlogin" | tr -d ' ')" "0"
+
+printf 'старое содержимое' > "$HOME/.hushlogin"
+ensure_hushlogin >/dev/null 2>&1
+check_eq "termux hushlogin truncated empty" "$(wc -c < "$HOME/.hushlogin" | tr -d ' ')" "0"
+
+DRY_RUN=1
+HOME="$WORK/hush-dry"
+mkdir -p "$HOME"
+ensure_hushlogin >/dev/null 2>&1
+check_eq "termux hushlogin dry-run" "$([[ -e "$HOME/.hushlogin" ]] && echo 1 || echo 0)" "0"
+DRY_RUN=0
+
+HOME="$saved_home"
+UI_LIVE_TTY="$saved_live"
+UI_TTY="$saved_tty"
+VERBOSE="$saved_verbose"
+
 # ── run_quiet: потоковый прогресс, полный лог, ошибка ──────────────────────
 mkdir -p "$WORK/bin"
 cat > "$WORK/bin/pkg" <<'MOCK'

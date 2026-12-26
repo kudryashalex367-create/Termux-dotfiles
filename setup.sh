@@ -387,6 +387,26 @@ unstow_configs() {
     step_done "ссылки сняты"
 }
 
+ensure_hushlogin() {
+    step "Тихий вход (hushlogin)"
+    local file="$HOME/.hushlogin"
+    if [[ -f "$file" && ! -s "$file" ]]; then
+        step_skip "$file уже создан"
+        return 0
+    fi
+    if [[ -e "$file" && ! -f "$file" ]]; then
+        step_fail "$file существует, но это не файл"
+        return 0
+    fi
+    if (( DRY_RUN )); then
+        info "создать пустой $file"
+        step_done "создание запланировано"
+        return 0
+    fi
+    : > "$file"
+    step_done "создан пустой $file"
+}
+
 ensure_media() {
     step "Медиа-папки"
     local base="/sdcard/Download"
@@ -434,6 +454,7 @@ print_plan() {
     fi
     (( DO_OMZ )) && _field "oh-my-zsh" "установить/проверить" || _field "oh-my-zsh" "пропуск"
     (( DO_CONFIGS )) && _field "Stow" "$STOW_PACKAGES" || _field "Stow" "пропуск"
+    _field "Hushlogin" "$HOME/.hushlogin (пустой)"
     (( DO_MEDIA )) && _field "Медиа" "/sdcard/Download/{Anime,Audio,Video}" || _field "Медиа" "пропуск"
     (( DO_CHSH )) && _field "Shell" "сменить на zsh" || _field "Shell" "без изменений"
     _field "Бэкап" "$BACKUP_ROOT"
@@ -501,6 +522,7 @@ main() {
     (( DO_PKGS )) && TOTAL_STEPS=$((TOTAL_STEPS + 1))
     (( DO_OMZ )) && TOTAL_STEPS=$((TOTAL_STEPS + 1))
     (( DO_CONFIGS )) && TOTAL_STEPS=$((TOTAL_STEPS + 1))
+    TOTAL_STEPS=$((TOTAL_STEPS + 1))
     (( DO_MEDIA )) && TOTAL_STEPS=$((TOTAL_STEPS + 1))
     (( DO_CHSH )) && TOTAL_STEPS=$((TOTAL_STEPS + 1))
     (( TOTAL_STEPS > 0 )) || TOTAL_STEPS=1
@@ -510,6 +532,7 @@ main() {
     if (( DO_PKGS )); then install_packages; fi
     if (( DO_OMZ )); then ensure_omz; fi
     if (( DO_CONFIGS )); then deploy_configs; fi
+    ensure_hushlogin
     if (( DO_MEDIA )); then ensure_media; fi
     if (( DO_CHSH )); then do_chsh; fi
 
