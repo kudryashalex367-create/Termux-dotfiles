@@ -3,7 +3,7 @@
 # Идемпотентный: повторный запуск безопасен. Конфликты не удаляются — уходят в бэкап.
 #
 #   ./setup.sh [--dry-run] [--yes] [--skip-packages] [--skip-omz]
-#              [--skip-configs] [--skip-media] [--chsh] [--unstow]
+#              [--skip-configs] [--skip-media] [--skip-chsh] [--unstow]
 set -Eeuo pipefail
 
 REPO_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -20,7 +20,7 @@ DO_PKGS=1
 DO_OMZ=1
 DO_CONFIGS=1
 DO_MEDIA=1
-DO_CHSH=0
+DO_CHSH=1
 BACKUP_ROOT="${DOTFILES_BACKUP_ROOT:-$HOME/dotfiles-backup}"
 PKGLIST="$REPO_DIR/pkglists/.config/pkglist_termux.txt"
 STOW_PACKAGES="zsh starship fastfetch yt-dlp pkglists"
@@ -147,7 +147,7 @@ usage() {
   --skip-omz             не ставить oh-my-zsh и плагины
   --skip-configs         не разворачивать конфиги через Stow
   --skip-media           не создавать медиа-папки в /sdcard/Download
-  --chsh                 сменить shell на zsh
+  --skip-chsh            не менять shell на zsh
   --unstow               только снять ссылки выбранных пакетов
   -h, --help             эта справка
 
@@ -167,6 +167,7 @@ parse_args() {
             --skip-omz) DO_OMZ=0; shift ;;
             --skip-configs) DO_CONFIGS=0; shift ;;
             --skip-media) DO_MEDIA=0; shift ;;
+            --skip-chsh) DO_CHSH=0; shift ;;
             --chsh) DO_CHSH=1; shift ;;
             -h|--help) usage; exit 0 ;;
             *) die "неизвестная опция: $1 (см. --help)" ;;
@@ -221,21 +222,28 @@ install_packages() {
 
     command -v pkg >/dev/null 2>&1 || { step_fail "pkg не найден (запустите в Termux)"; return 0; }
 
-    local -a pkg_yes=(-y)
+    local -a pkg_yes=(-y) pkg_opts=()
     case "${TERMUX_APP_PACKAGE_MANAGER:-${TERMUX_MAIN_PACKAGE_FORMAT:-}}" in
         pacman) pkg_yes=(--noconfirm) ;;
+        *)
+            pkg_yes=(-y)
+            pkg_opts=(-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+            ;;
     esac
+    # apt/dpkg не считает -y ответом на conffile-приглашения (например bash.bashrc):
+    # без этих опций upgrade падает на EOF или ждёт ввода.
+    local -x DEBIAN_FRONTEND=noninteractive
 
-    if ! run_quiet "Обновление списков пакетов" pkg update "${pkg_yes[@]}"; then
+    if ! run_quiet "Обновление списков пакетов" pkg update "${pkg_yes[@]}" "${pkg_opts[@]}"; then
         step_fail "pkg update завершился с ошибкой"
         return 0
     fi
-    if ! run_quiet "Обновление установленных пакетов" pkg upgrade "${pkg_yes[@]}"; then
+    if ! run_quiet "Обновление установленных пакетов" pkg upgrade "${pkg_yes[@]}" "${pkg_opts[@]}"; then
         step_fail "pkg upgrade завершился с ошибкой"
         return 0
     fi
     UI_STREAM_TOTAL_HINT="${#missing[@]}"
-    if ! run_quiet "Установка пакетов Termux (${#missing[@]})" pkg install "${pkg_yes[@]}" "${missing[@]}"; then
+    if ! run_quiet "Установка пакетов Termux (${#missing[@]})" pkg install "${pkg_yes[@]}" "${pkg_opts[@]}" "${missing[@]}"; then
         unset UI_STREAM_TOTAL_HINT || true
         step_fail "не удалось установить часть пакетов"
         return 0
@@ -272,6 +280,10 @@ ensure_omz() {
         run_quiet "Установка плагина $plugin" git clone --depth=1 "https://github.com/zsh-users/$plugin.git" \
             "$base/custom/plugins/$plugin" || warn "не удалось установить плагин $plugin"
     done
+    # oh-my-zsh (compaudit) отказывается грузить completions из директорий,
+    # доступных на запись group/other. Убираем такие права на случай
+    # нестандартного umask или старой установки.
+    chmod -R go-w "$base" 2>/dev/null || warn "не удалось исправить права $base"
     step_done "oh-my-zsh и плагины готовы"
 }
 
@@ -425,20 +437,36 @@ ensure_media() {
 
 do_chsh() {
     step "Смена shell на zsh"
-    if [[ "$(basename "${SHELL:-}")" == "zsh" ]]; then
-        step_skip "zsh уже текущий shell"
+    local zsh_bin zsh_real current=""
+    zsh_bin="$(command -v zsh 2>/dev/null || true)"
+    zsh_real="$zsh_bin"
+    [[ -n "$zsh_bin" ]] && zsh_real="$(readlink -f "$zsh_bin" 2>/dev/null || printf '%s' "$zsh_bin")"
+    if [[ -L "$HOME/.termux/shell" ]]; then
+        current="$(readlink -f "$HOME/.termux/shell" 2>/dev/null || readlink "$HOME/.termux/shell" 2>/dev/null || true)"
+    fi
+    if [[ "$(basename "${SHELL:-}")" == "zsh" ]] || [[ -n "$zsh_real" && "$current" == "$zsh_real" ]]; then
+        step_skip "zsh уже shell по умолчанию"
         return 0
     fi
     if (( DRY_RUN )); then
-        info "chsh -s $(command -v zsh 2>/dev/null || echo zsh)"
+        info "chsh -s zsh"
         step_done "смена shell запланирована"
         return 0
     fi
-    local zsh_bin
-    zsh_bin="$(command -v zsh 2>/dev/null || true)"
-    [[ -n "$zsh_bin" ]] || { step_fail "zsh не установлен"; return 0; }
-    if run chsh -s "$zsh_bin"; then
-        step_done "shell изменён на zsh"
+    if [[ -z "$zsh_bin" || ! -x "$zsh_bin" ]]; then
+        step_fail "zsh не установлен"
+        return 0
+    fi
+    # Termux-версия chsh принимает имя шелла из $PREFIX/bin, а не полный путь.
+    local zsh_name
+    zsh_name="$(basename "$zsh_bin")"
+    if run chsh -s "$zsh_name"; then
+        current="$(readlink -f "$HOME/.termux/shell" 2>/dev/null || readlink "$HOME/.termux/shell" 2>/dev/null || true)"
+        if [[ "$current" == "$zsh_real" ]]; then
+            step_done "shell по умолчанию: zsh"
+        else
+            step_fail "chsh не изменил shell на zsh"
+        fi
     else
         step_fail "chsh не удался"
     fi
@@ -456,7 +484,7 @@ print_plan() {
     (( DO_CONFIGS )) && _field "Stow" "$STOW_PACKAGES" || _field "Stow" "пропуск"
     _field "Hushlogin" "$HOME/.hushlogin (пустой)"
     (( DO_MEDIA )) && _field "Медиа" "/sdcard/Download/{Anime,Audio,Video}" || _field "Медиа" "пропуск"
-    (( DO_CHSH )) && _field "Shell" "сменить на zsh" || _field "Shell" "без изменений"
+    (( DO_CHSH )) && _field "Shell" "zsh по умолчанию" || _field "Shell" "без изменений"
     _field "Бэкап" "$BACKUP_ROOT"
     if (( DRY_RUN )); then
         _field "Лог" "не создаётся (dry-run)"
@@ -504,6 +532,7 @@ print_summary() {
 }
 
 main() {
+    umask 022
     parse_args "$@"
     TOTAL_START=$(_now)
     init_logging

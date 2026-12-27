@@ -46,7 +46,7 @@ chmod +x setup.sh
 | `--skip-omz` | не ставить oh-my-zsh и плагины |
 | `--skip-configs` | не разворачивать Stow |
 | `--skip-media` | не создавать медиа-папки |
-| `--chsh` | сменить shell на zsh |
+| `--skip-chsh` | не менять shell (по умолчанию ставится zsh) |
 | `--unstow` | снять ссылки Stow |
 
 Примеры:
