@@ -2,6 +2,10 @@
 
 > *"UNIX in your pocket."* — минималистичная CLI и медиа-среда для Android (Termux) в стиле десктопного репозитория `dotfiles`.
 
+<p align="center">
+  <img src="./screenshots/fastfetch.jpg" width="360" alt="Fastfetch в Termux">
+</p>
+
 ## (•̀ᴗ•́)و Что внутри
 
 - **Zsh** + Oh My Zsh (`zsh-autosuggestions`, `zsh-syntax-highlighting`)
@@ -22,6 +26,7 @@ Termux-dotfiles/
 ├── fastfetch/.config/fastfetch/config.jsonc
 ├── yt-dlp/.config/yt-dlp/config
 ├── pkglists/.config/pkglist_termux.txt  # Единственный источник списка пакетов
+├── screenshots/fastfetch.jpg            # Скриншот Fastfetch в Termux
 └── LICENSE
 ```
 
